@@ -78,6 +78,20 @@ $FontsDir      = Join-Path $ConfigDir "fonts"
 $ToolsDir      = Join-Path $ConfigDir "tools"
 $TmpDir        = Join-Path $env:TEMP ("mpv_nocturne_dl_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 
+# Preserve any existing vanilla mpv config so uninstall.ps1 can restore it cleanly
+if ($Mode -ne "Portable" -and (Test-Path $ConfigDir)) {
+    $isAlreadyNotty = (Test-Path (Join-Path $ConfigDir "VERSION")) -or (Test-Path (Join-Path $ConfigDir "scripts\qol.lua"))
+    $existingItems  = Get-ChildItem -Path $ConfigDir -Force -ErrorAction SilentlyContinue
+    if (-not $isAlreadyNotty -and $existingItems -and $existingItems.Count -gt 0) {
+        $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+        $backupDir = Join-Path $env:APPDATA "mpv-backup-before-notty-$stamp"
+        Copy-Item -Path $ConfigDir -Destination $backupDir -Recurse -Force
+        Write-Host ""
+        Write-Host "Backed up your existing mpv config to: $backupDir" -ForegroundColor Cyan
+        Write-Host "(Running uninstall.ps1 will offer to restore it automatically.)" -ForegroundColor DarkGray
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir, $ScriptsDir, $ScriptOptsDir, $ShadersDir, $FontsDir, $ToolsDir, $TmpDir | Out-Null
 
 try {
@@ -466,6 +480,7 @@ end
     $instSub = Join-Path $InstallDir "installer"
     New-Item -ItemType Directory -Force -Path $instSub | Out-Null
     Copy-Item "$RepoRoot\installer\update-mpv.ps1" (Join-Path $instSub "update-mpv.ps1") -Force
+    Copy-Item "$RepoRoot\installer\uninstall.ps1" (Join-Path $instSub "uninstall.ps1") -Force
     Copy-Item "$RepoRoot\launcher\mpv-launcher.cs" (Join-Path $instSub "mpv-launcher.cs") -Force
 
     if ($useHighQuality) {

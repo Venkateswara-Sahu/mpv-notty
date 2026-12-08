@@ -103,7 +103,7 @@ target-colorspace-hint=yes
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\installer\uninstall.ps1
   ```
-  Removes binaries, Start Menu shortcut, `PATH` entry, and `HKCU` file associations—and asks before deleting `%APPDATA%\mpv`.
+  Removes binaries, Start Menu shortcut, `PATH` entry, and `HKCU` file associations—and automatically offers to restore your previous `%APPDATA%\mpv` config if one was backed up during install (otherwise asks before deleting `%APPDATA%\mpv`).
 
 ---
 

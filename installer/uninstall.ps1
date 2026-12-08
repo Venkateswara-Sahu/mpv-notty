@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
   Cleanly uninstalls mpv-notty (binaries, Start Menu, User PATH, and HKCU file associations).
-  Asks before deleting your %APPDATA%\mpv configuration and watch history.
+  Automatically offers to restore your previous %APPDATA%\mpv config if one was backed up during install.
 #>
 $ErrorActionPreference = 'Continue'
 
@@ -48,8 +48,24 @@ if (Test-Path $InstallDir) {
     Write-Host "  Removed $InstallDir" -ForegroundColor Gray
 }
 
-# 5. Ask before removing user configs & watch history
-if (Test-Path $ConfigDir) {
+# 5. Restore pre-mpv-notty config backup if present, otherwise ask before removing configs
+$backup = Get-ChildItem -Path $env:APPDATA -Directory -Filter "mpv-backup-before-notty-*" -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+$restored = $false
+if ($backup) {
+    $ans = Read-Host "Found your previous mpv config backup ($($backup.Name)). Restore it? [Y/n]"
+    if ($ans -notmatch "^[Nn]") {
+        if (Test-Path $ConfigDir) {
+            Remove-Item $ConfigDir -Recurse -Force
+        }
+        Move-Item -Path $backup.FullName -Destination $ConfigDir -Force
+        Write-Host "  Restored your previous mpv config to $ConfigDir" -ForegroundColor Green
+        $restored = $true
+    }
+}
+
+if (-not $restored -and (Test-Path $ConfigDir)) {
     $ans = Read-Host "Also delete your config & watch history in $ConfigDir? [y/N]"
     if ($ans -match "^[Yy]") {
         Remove-Item $ConfigDir -Recurse -Force
