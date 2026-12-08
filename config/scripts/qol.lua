@@ -1,0 +1,1254 @@
+-- =============================================================================
+-- qol.lua — Unified, modular QoL suite for mpv (ModernX toasts + Win11 menu state)
+--   1. Auto-Remember External Subtitles (+ delay)
+--   2. Series / Season Screenshot Organizer
+--   3. Undo / Redo Accidental Seek
+--   4. Audio Presets (Default / Night Mode / Clear Voice / Bass Boost)
+--   5. Anime4K Shaders (with 4K auto-sync), Debanding & Picture Controls
+--   6. Smart Anime OP/ED Skip (+85s & optional Auto-Skip OP/ED chapters)
+--   7. Auto-Pause on Minimize
+--   8. YouTube SponsorBlock (with ModernX seekbar segments)
+--   9. Clip & GIF Exporter (FFmpeg, from A-B Loop -> Pictures\mpv Clips\)
+--  10. Scene Bookmarks (save & jump to favorite moments)
+--  11. On-Demand mpv Update Checker & Updater
+-- =============================================================================
+
+local mp = require("mp")
+local utils = require("mp.utils")
+local mp_input = require("mp.input")
+
+-- =============================================================================
+-- Shared Helpers & Persistent Preferences
+-- =============================================================================
+local function win_path(p)
+    return (p or ""):gsub("/", "\\")
+end
+
+local userprofile = win_path(os.getenv("USERPROFILE") or os.getenv("HOME") or "")
+local pictures_dir = win_path(utils.join_path(userprofile, "Pictures"))
+local ss_base_dir = win_path(utils.join_path(pictures_dir, "mpv Screenshots"))
+local clips_base_dir = win_path(utils.join_path(pictures_dir, "mpv Clips"))
+local prefs_path = mp.command_native({ "expand-path", "~~/qol_prefs.json" })
+
+local prefs = {
+    auto_skip_oped = false,
+    auto_pause_minimize = true,
+    sponsorblock = true,
+    auto_find_subs = true,
+}
+
+local function read_json_file(path)
+    local f = io.open(path, "rb")
+    if not f then return nil end
+    local raw = f:read("*all")
+    f:close()
+    local parsed = utils.parse_json(raw or "")
+    return type(parsed) == "table" and parsed or nil
+end
+
+local function write_json_file(path, tbl)
+    local json = utils.format_json(tbl)
+    if not json then return end
+    local f = io.open(path, "wb")
+    if not f then return end
+    f:write(json)
+    f:close()
+end
+
+do
+    local saved = read_json_file(prefs_path)
+    if saved then
+        for k, v in pairs(saved) do
+            if prefs[k] ~= nil and type(v) == type(prefs[k]) then
+                prefs[k] = v
+            end
+        end
+    end
+end
+
+local function save_prefs()
+    write_json_file(prefs_path, prefs)
+end
+
+-- Initialize live state properties for native Windows 11 menu checkmarks
+mp.set_property("user-data/qol/audio-preset", "default")
+mp.set_property("user-data/qol/shader-mode", "off")
+mp.set_property_bool("user-data/qol/auto-skip-oped", prefs.auto_skip_oped)
+mp.set_property_bool("user-data/qol/auto-pause-minimize", prefs.auto_pause_minimize)
+mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
+mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
+
+local function toast(kind, source, text, duration)
+    if duration then
+        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, text, tostring(duration))
+    else
+        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, text)
+    end
+end
+
+local function fmt_time(sec)
+    if not sec or sec < 0 then sec = 0 end
+    local h = math.floor(sec / 3600)
+    local m = math.floor((sec % 3600) / 60)
+    local s = math.floor(sec % 60)
+    return h > 0 and string.format("%d:%02d:%02d", h, m, s) or string.format("%02d:%02d", m, s)
+end
+
+local function normalize_path(p)
+    if not p or p == "" then return nil end
+    if p:match("^[%a%+%-%.]+://") then return p end
+    local abs = utils.join_path(mp.get_property("working-directory") or "", p)
+    return abs:gsub("/", "\\")
+end
+
+local generic_folders = {
+    downloads = true, videos = true, desktop = true, documents = true,
+    movies = true, anime = true, shows = true, tv = true,
+    series = true, media = true, temp = true, tmp = true,
+}
+
+local function sanitize(name)
+    if not name then return "" end
+    name = name:gsub('[<>:"/\\|%?%*]', "")
+    name = name:gsub("%s+", " "):gsub("^%s+", ""):gsub("[%s%.]+$", "")
+    return name
+end
+
+local function is_season_folder(name)
+    if not name then return false end
+    local l = name:lower()
+    return l:match("^season%s*%d+") ~= nil
+        or l:match("^s%d+$") ~= nil
+        or l:match("^cour%s*%d+") ~= nil
+        or l:match("^part%s*%d+") ~= nil
+        or l == "specials" or l == "ova" or l == "ovas" or l == "extras"
+end
+
+local function clean_title(filename)
+    if not filename or filename == "" then return "Unsorted" end
+    local name = filename:gsub("%.[^%.]+$", "")
+    name = name:gsub("%b[]", " "):gsub("%b()", " ")
+    name = name:gsub("[%s_%-]+[Ss]%d+[Ee]%d+.*$", "")
+    name = name:gsub("[%s_%-]+[Ee][Pp]?%s*%d+.*$", "")
+    name = name:gsub("%s+%-%s+%d+.*$", "")
+    if not name:find(" ") then name = name:gsub("[_%.]+", " ") end
+    name = sanitize(name)
+    if name == "" then name = sanitize(filename:gsub("%.[^%.]+$", "")) end
+    return name ~= "" and name or "Unsorted"
+end
+
+local function compute_media_rel_folder()
+    local path = mp.get_property("path") or ""
+    local filename = mp.get_property("filename") or ""
+    local title = mp.get_property("media-title") or ""
+
+    if path == "" or path:match("^[%a%+%-%.]+://") then
+        return clean_title(title ~= "" and title or filename)
+    end
+
+    local abs_path = utils.join_path(mp.get_property("working-directory") or "", path)
+    local parts = {}
+    for p in abs_path:gsub("\\", "/"):gmatch("[^/]+") do parts[#parts + 1] = p end
+
+    local parent = #parts >= 2 and parts[#parts - 1] or nil
+    local grandparent = #parts >= 3 and parts[#parts - 2] or nil
+    if parent and parent:match("^%a:$") then parent = nil end
+    if grandparent and grandparent:match("^%a:$") then grandparent = nil end
+
+    if parent and is_season_folder(parent) and grandparent and not generic_folders[grandparent:lower()] then
+        local s, sn = sanitize(grandparent), sanitize(parent)
+        if s ~= "" and sn ~= "" then return utils.join_path(s, sn) end
+    end
+    if parent and not generic_folders[parent:lower()] then
+        local f = sanitize(parent)
+        if f ~= "" then return f end
+    end
+    return clean_title(filename ~= "" and filename or title)
+end
+
+local function ensure_dir(dir)
+    dir = win_path(dir)
+    if utils.file_info(dir) then return true end
+    local res = mp.command_native({
+        name = "subprocess", playback_only = false,
+        capture_stdout = true, capture_stderr = true,
+        args = { "cmd", "/c", "mkdir", dir },
+    })
+    return utils.file_info(dir) ~= nil or (res and res.status == 0)
+end
+
+-- =============================================================================
+-- 1. Auto-Remember External Subtitles (+ delay)
+-- =============================================================================
+do
+    local sub_history_path = mp.command_native({ "expand-path", "~~/sub_history.json" })
+    local sub_history = read_json_file(sub_history_path) or {}
+    local current_video_key = nil
+    local restoring_sub = false
+
+    local function get_active_external_sub()
+        local tracks = mp.get_property_native("track-list") or {}
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" and t.selected and t.external and t["external-filename"] then
+                return normalize_path(t["external-filename"])
+            end
+        end
+        return nil
+    end
+
+    local function record_current_sub()
+        if restoring_sub or not current_video_key then return end
+        local ext_sub = get_active_external_sub()
+        if ext_sub then
+            local delay = mp.get_property_number("sub-delay", 0)
+            local prev = sub_history[current_video_key]
+            if not prev or prev.sub ~= ext_sub or math.abs((prev.delay or 0) - delay) > 0.01 then
+                sub_history[current_video_key] = { sub = ext_sub, delay = delay }
+                write_json_file(sub_history_path, sub_history)
+            end
+        end
+    end
+
+    mp.register_event("file-loaded", function()
+        current_video_key = normalize_path(mp.get_property("path") or "")
+        if not current_video_key then return end
+
+        local saved = sub_history[current_video_key]
+        if saved and saved.sub and utils.file_info(saved.sub) then
+            local tracks = mp.get_property_native("track-list") or {}
+            local already_id = nil
+            for _, t in ipairs(tracks) do
+                if t.type == "sub" and t.external and t["external-filename"] then
+                    if normalize_path(t["external-filename"]):lower() == saved.sub:lower() then
+                        already_id = t.id
+                        break
+                    end
+                end
+            end
+
+            restoring_sub = true
+            if already_id then
+                mp.set_property_number("sid", already_id)
+            else
+                mp.commandv("sub-add", saved.sub, "select")
+            end
+            if saved.delay and math.abs(saved.delay) > 0.01 then
+                mp.set_property_number("sub-delay", saved.delay)
+            end
+            local _, sub_name = utils.split_path(saved.sub)
+            toast("success", "qol-sub", "Loaded saved subtitle: " .. (sub_name or saved.sub), 3.0)
+            mp.add_timeout(0.6, function() restoring_sub = false end)
+        end
+    end)
+
+    mp.observe_property("sid", "native", function() mp.add_timeout(0.25, record_current_sub) end)
+    mp.observe_property("sub-delay", "number", function() if not restoring_sub then record_current_sub() end end)
+    mp.register_event("shutdown", record_current_sub)
+end
+
+-- =============================================================================
+-- 2. Series / Season Screenshot Organizer
+-- =============================================================================
+do
+    local function take_screenshot(mode)
+        if mp.get_property_bool("idle-active", true) then return end
+        local rel = compute_media_rel_folder()
+        local target = utils.join_path(ss_base_dir, rel)
+        if ensure_dir(target) then
+            mp.set_property("screenshot-directory", target)
+        else
+            ensure_dir(ss_base_dir)
+            mp.set_property("screenshot-directory", ss_base_dir)
+            rel = ""
+        end
+        mp.commandv("async", "screenshot", mode or "subtitles")
+        local label = rel ~= "" and ("mpv Screenshots\\" .. rel:gsub("/", "\\")) or "mpv Screenshots"
+        toast("success", "qol-ss", "Screenshot" .. (mode == "video" and " (no subs)" or "") .. " saved to " .. label, 2.5)
+    end
+
+    mp.add_key_binding(nil, "screenshot", function() take_screenshot("subtitles") end)
+    mp.add_key_binding(nil, "screenshot-video", function() take_screenshot("video") end)
+    mp.add_key_binding(nil, "open-screenshots", function()
+        local dir = win_path(ss_base_dir)
+        ensure_dir(dir)
+        mp.command_native_async({
+            name = "subprocess", playback_only = false, detach = true,
+            args = { "explorer.exe", dir },
+        })
+    end)
+end
+
+-- =============================================================================
+-- 3. Undo / Redo Accidental Seek
+-- =============================================================================
+do
+    local undo_stack, redo_stack = {}, {}
+    local last_pos = nil
+    local internal_seek = false
+
+    mp.register_event("file-loaded", function()
+        undo_stack, redo_stack = {}, {}
+        last_pos = mp.get_property_number("time-pos", 0)
+        internal_seek = false
+    end)
+
+    mp.observe_property("time-pos", "number", function(_, val)
+        if val ~= nil and not mp.get_property_bool("seeking", false) then
+            if last_pos == nil or math.abs(val - last_pos) < 2.0 then
+                last_pos = val
+            end
+        end
+    end)
+
+    mp.register_event("seek", function()
+        if internal_seek then
+            internal_seek = false
+            last_pos = mp.get_property_number("time-pos", last_pos)
+            return
+        end
+        if last_pos ~= nil then
+            local top = undo_stack[#undo_stack]
+            if top == nil or math.abs(top - last_pos) >= 1.5 then
+                undo_stack[#undo_stack + 1] = last_pos
+                if #undo_stack > 50 then table.remove(undo_stack, 1) end
+                redo_stack = {}
+            end
+        end
+        last_pos = mp.get_property_number("time-pos", last_pos)
+    end)
+
+    mp.add_key_binding(nil, "undo-seek", function()
+        if #undo_stack == 0 then toast("warn", "qol-seek", "Nothing to undo", 1.5); return end
+        local cur = mp.get_property_number("time-pos", 0)
+        local target = table.remove(undo_stack)
+        redo_stack[#redo_stack + 1] = cur
+        internal_seek = true
+        last_pos = target
+        mp.commandv("seek", target, "absolute", "exact")
+        toast("info", "qol-seek", "Undo seek -> " .. fmt_time(target), 2.0)
+    end)
+
+    mp.add_key_binding(nil, "redo-seek", function()
+        if #redo_stack == 0 then toast("warn", "qol-seek", "Nothing to redo", 1.5); return end
+        local cur = mp.get_property_number("time-pos", 0)
+        local target = table.remove(redo_stack)
+        undo_stack[#undo_stack + 1] = cur
+        internal_seek = true
+        last_pos = target
+        mp.commandv("seek", target, "absolute", "exact")
+        toast("info", "qol-seek", "Redo seek -> " .. fmt_time(target), 2.0)
+    end)
+end
+
+-- =============================================================================
+-- 4. Audio Presets (Default / Night Mode / Clear Voice / Bass Boost)
+-- =============================================================================
+do
+    local audio_presets = {
+        default = { label = "Audio: Default (Flat)", filter = nil },
+        night   = { label = "Audio: Night Mode (Dialogue Boost)", filter = "@qolaudio:lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=10]" },
+        voice   = { label = "Audio: Clear Voice", filter = "@qolaudio:lavfi=[highpass=f=100,equalizer=f=2500:t=q:w=1.2:g=4,dynaudnorm=f=150:g=15:p=0.9:m=6]" },
+        bass    = { label = "Audio: Bass Boost", filter = "@qolaudio:lavfi=[bass=g=5:f=90:w=0.6,alimiter=limit=0.95]" },
+    }
+    local order = { "default", "night", "voice", "bass" }
+    local current = "default"
+
+    local function set_audio_preset(mode)
+        if not audio_presets[mode] then return end
+        mp.commandv("af", "remove", "@qolaudio")
+        if audio_presets[mode].filter then
+            mp.commandv("af", "add", audio_presets[mode].filter)
+        end
+        current = mode
+        mp.set_property("user-data/qol/audio-preset", mode)
+        toast(mode == "default" and "info" or "success", "qol-audio", audio_presets[mode].label, 2.2)
+    end
+
+    mp.add_key_binding(nil, "audio-default", function() set_audio_preset("default") end)
+    mp.add_key_binding(nil, "audio-night",   function() set_audio_preset("night") end)
+    mp.add_key_binding(nil, "audio-voice",   function() set_audio_preset("voice") end)
+    mp.add_key_binding(nil, "audio-bass",    function() set_audio_preset("bass") end)
+    mp.add_key_binding(nil, "audio-cycle", function()
+        for i, m in ipairs(order) do
+            if m == current then
+                set_audio_preset(order[(i % #order) + 1])
+                return
+            end
+        end
+        set_audio_preset("night")
+    end)
+end
+
+-- =============================================================================
+-- 5. Anime4K Fast Shader Presets (+ 4K auto-sync), Debanding & Picture Controls
+-- =============================================================================
+do
+    local shader_presets = {
+        crisp = {
+            label = "Anime4K: Mode A (Fast — Crisp)",
+            list = table.concat({
+                "~~/shaders/Anime4K_Clamp_Highlights.glsl",
+                "~~/shaders/Anime4K_Restore_CNN_M.glsl",
+                "~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl",
+                "~~/shaders/Anime4K_AutoDownscalePre_x2.glsl",
+                "~~/shaders/Anime4K_AutoDownscalePre_x4.glsl",
+                "~~/shaders/Anime4K_Upscale_CNN_x2_S.glsl",
+            }, ";"),
+        },
+        soft = {
+            label = "Anime4K: Mode B (Fast — Soft)",
+            list = table.concat({
+                "~~/shaders/Anime4K_Clamp_Highlights.glsl",
+                "~~/shaders/Anime4K_Restore_CNN_Soft_M.glsl",
+                "~~/shaders/Anime4K_Upscale_CNN_x2_M.glsl",
+                "~~/shaders/Anime4K_AutoDownscalePre_x2.glsl",
+                "~~/shaders/Anime4K_AutoDownscalePre_x4.glsl",
+                "~~/shaders/Anime4K_Upscale_CNN_x2_S.glsl",
+            }, ";"),
+        },
+    }
+
+    local function set_shader_mode(mode)
+        if mode == "off" then
+            mp.commandv("no-osd", "change-list", "glsl-shaders", "clr", "")
+            mp.set_property("user-data/qol/shader-mode", "off")
+            toast("info", "qol-shader", "Anime4K Shaders: OFF (Default)", 2.2)
+        elseif shader_presets[mode] then
+            local w = mp.get_property_number("width", 0)
+            local h = mp.get_property_number("height", 0)
+            if w >= 2560 or h >= 1440 then
+                toast("warn", "qol-shader", "Skipped Anime4K on 1440p/4K video to keep Iris Xe smooth", 3.0)
+                return
+            end
+            mp.commandv("no-osd", "change-list", "glsl-shaders", "set", shader_presets[mode].list)
+            mp.set_property("user-data/qol/shader-mode", mode)
+            toast("success", "qol-shader", shader_presets[mode].label, 2.2)
+        end
+    end
+
+    -- Keep menu checkmark synced if [4K-Safe] auto-profile clears glsl-shaders
+    mp.observe_property("glsl-shaders", "native", function(_, list)
+        if not list or #list == 0 then
+            mp.set_property("user-data/qol/shader-mode", "off")
+        end
+    end)
+
+    mp.add_key_binding(nil, "shader-crisp", function() set_shader_mode("crisp") end)
+    mp.add_key_binding(nil, "shader-soft",  function() set_shader_mode("soft") end)
+    mp.add_key_binding(nil, "shader-off",   function() set_shader_mode("off") end)
+
+    mp.add_key_binding(nil, "deband", function()
+        mp.commandv("no-osd", "cycle", "deband")
+        local on = mp.get_property_bool("deband", false)
+        toast(on and "success" or "info", "qol-deband", "Debanding: " .. (on and "ON" or "OFF"), 2.0)
+    end)
+
+    local function adjust_pic(prop, label, delta)
+        local val = mp.get_property_number(prop, 0) + delta
+        if val > 100 then val = 100 elseif val < -100 then val = -100 end
+        mp.set_property_number(prop, val)
+        toast("info", "qol-pic", string.format("%s: %+d", label, val), 1.8)
+    end
+
+    mp.add_key_binding(nil, "bright-up",   function() adjust_pic("brightness", "Brightness", 5) end)
+    mp.add_key_binding(nil, "bright-down", function() adjust_pic("brightness", "Brightness", -5) end)
+    mp.add_key_binding(nil, "contrast-up",   function() adjust_pic("contrast", "Contrast", 5) end)
+    mp.add_key_binding(nil, "contrast-down", function() adjust_pic("contrast", "Contrast", -5) end)
+    mp.add_key_binding(nil, "sat-up",      function() adjust_pic("saturation", "Saturation", 5) end)
+    mp.add_key_binding(nil, "sat-down",    function() adjust_pic("saturation", "Saturation", -5) end)
+    mp.add_key_binding(nil, "gamma-up",    function() adjust_pic("gamma", "Gamma", 5) end)
+    mp.add_key_binding(nil, "gamma-down",  function() adjust_pic("gamma", "Gamma", -5) end)
+    mp.add_key_binding(nil, "pic-reset", function()
+        mp.set_property_number("brightness", 0)
+        mp.set_property_number("contrast", 0)
+        mp.set_property_number("saturation", 0)
+        mp.set_property_number("gamma", 0)
+        toast("info", "qol-pic", "Picture settings reset to default", 2.0)
+    end)
+end
+
+-- =============================================================================
+-- 6. Smart Anime OP/ED Skip (+85s hotkey & optional Auto-Skip OP/ED chapters)
+-- =============================================================================
+do
+    local skipped_chapters = {}
+
+    local function is_oped_title(title)
+        if not title or title == "" then return false end
+        local t = title:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        if t == "op" or t == "ed" or t == "opening" or t == "ending" or t == "intro" or t == "outro" or t == "credits" then
+            return true
+        end
+        if t:match("^op%s*%d*$") or t:match("^ed%s*%d*$") then return true end
+        if t:match("^opening%s") or t:match("^ending%s") or t:match("opening%s+theme") or t:match("ending%s+theme") then
+            return true
+        end
+        if title:find("オープニング", 1, true) or title:find("エンディング", 1, true) then
+            return true
+        end
+        return false
+    end
+
+    mp.register_event("file-loaded", function() skipped_chapters = {} end)
+
+    mp.observe_property("chapter", "number", function(_, idx)
+        if not prefs.auto_skip_oped or idx == nil or idx < 0 then return end
+        if skipped_chapters[idx] then return end
+        local chapters = mp.get_property_native("chapter-list") or {}
+        local ch = chapters[idx + 1]
+        if not ch or not is_oped_title(ch.title) then return end
+
+        local next_ch = chapters[idx + 2]
+        local dur = mp.get_property_number("duration", 0)
+        local target = next_ch and next_ch.time or dur
+        local seg_len = target - (ch.time or 0)
+
+        -- Safety check: only auto-skip realistic OP/ED lengths (20s to 160s)
+        if seg_len >= 20 and seg_len <= 160 then
+            skipped_chapters[idx] = true
+            if next_ch then
+                mp.commandv("seek", next_ch.time, "absolute", "exact")
+            else
+                mp.commandv("playlist-next", "weak")
+            end
+            toast("info", "qol-skip", "Auto-skipped " .. ch.title .. " (Ctrl+Z to undo)", 2.8)
+        end
+    end)
+
+    mp.add_key_binding(nil, "skip-op", function()
+        if mp.get_property_bool("idle-active", true) then return end
+        mp.commandv("seek", 85, "relative", "exact")
+        toast("info", "qol-skip", "Skipped +85s (Ctrl+Z to undo)", 2.2)
+    end)
+
+    mp.add_key_binding(nil, "toggle-auto-skip-oped", function()
+        prefs.auto_skip_oped = not prefs.auto_skip_oped
+        save_prefs()
+        mp.set_property_bool("user-data/qol/auto-skip-oped", prefs.auto_skip_oped)
+        toast(prefs.auto_skip_oped and "success" or "info", "qol-skip",
+            "Auto-Skip OP/ED Chapters: " .. (prefs.auto_skip_oped and "ON" or "OFF"), 2.4)
+    end)
+end
+
+-- =============================================================================
+-- 7. Auto-Pause on Minimize
+-- =============================================================================
+do
+    local paused_by_minimize = false
+
+    mp.observe_property("window-minimized", "bool", function(_, minimized)
+        if not prefs.auto_pause_minimize or mp.get_property_bool("idle-active", true) then return end
+        if minimized then
+            if not mp.get_property_bool("pause", false) then
+                mp.set_property_bool("pause", true)
+                paused_by_minimize = true
+            end
+        else
+            if paused_by_minimize then
+                mp.set_property_bool("pause", false)
+                paused_by_minimize = false
+            end
+        end
+    end)
+
+    mp.add_key_binding(nil, "toggle-auto-pause", function()
+        prefs.auto_pause_minimize = not prefs.auto_pause_minimize
+        save_prefs()
+        mp.set_property_bool("user-data/qol/auto-pause-minimize", prefs.auto_pause_minimize)
+        toast(prefs.auto_pause_minimize and "success" or "info", "qol-min",
+            "Auto-Pause on Minimize: " .. (prefs.auto_pause_minimize and "ON" or "OFF"), 2.2)
+    end)
+end
+
+-- =============================================================================
+-- 8. YouTube SponsorBlock (with ModernX Seekbar Highlights)
+-- =============================================================================
+do
+    local segments = {}
+    local skipped_ids = {}
+    local active_vid = nil
+
+    local cat_labels = {
+        sponsor = "Sponsor",
+        selfpromo = "Self-Promo",
+        interaction = "Interaction Reminder",
+        intro = "Intro",
+        outro = "Outro",
+    }
+
+    local function extract_yt_id(path)
+        if not path or not path:find("^https?://") then return nil end
+        return path:match("[?&]v=([%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-])")
+            or path:match("youtu%.be/([%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-])")
+            or path:match("youtube%.com/shorts/([%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-][%w_%-])")
+    end
+
+    local function push_segments_to_modernx()
+        if #segments == 0 then return end
+        local chapters = mp.get_property_native("chapter-list") or {}
+        local merged = {}
+        for _, ch in ipairs(chapters) do
+            if not (ch.title and ch.title:find("%[SponsorBlock%]")) then
+                merged[#merged + 1] = ch
+            end
+        end
+        for _, seg in ipairs(segments) do
+            merged[#merged + 1] = { title = "[SponsorBlock]: " .. seg.category .. " start", time = seg.start_t }
+            merged[#merged + 1] = { title = "[SponsorBlock]: " .. seg.category .. " end",   time = seg.end_t }
+        end
+        table.sort(merged, function(a, b) return (a.time or 0) < (b.time or 0) end)
+        mp.set_property_native("chapter-list", merged)
+        mp.commandv("script-message", "sponsorblock-done")
+    end
+
+    mp.register_event("file-loaded", function()
+        segments = {}
+        skipped_ids = {}
+        active_vid = extract_yt_id(mp.get_property("path") or "")
+        if not active_vid then return end
+
+        local vid = active_vid
+        local url = "https://sponsor.ajay.app/api/skipSegments?videoID=" .. vid
+            .. "&categories=%5B%22sponsor%22,%22selfpromo%22,%22interaction%22,%22intro%22,%22outro%22%5D"
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = true,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = { "curl.exe", "-sL", "--max-time", "8", url },
+        }, function(ok, res)
+            if not ok or not res or res.status ~= 0 or vid ~= active_vid then return end
+            local parsed = utils.parse_json(res.stdout or "")
+            if type(parsed) ~= "table" or #parsed == 0 then return end
+            segments = {}
+            for _, item in ipairs(parsed) do
+                if type(item.segment) == "table" and item.segment[1] and item.segment[2] then
+                    segments[#segments + 1] = {
+                        id = item.UUID or tostring(item.segment[1]),
+                        category = item.category or "sponsor",
+                        start_t = tonumber(item.segment[1]),
+                        end_t = tonumber(item.segment[2]),
+                    }
+                end
+            end
+            push_segments_to_modernx()
+        end)
+    end)
+
+    mp.observe_property("time-pos", "number", function(_, pos)
+        if not prefs.sponsorblock or not pos or #segments == 0 then return end
+        for _, seg in ipairs(segments) do
+            if not skipped_ids[seg.id] and pos >= seg.start_t and pos < (seg.end_t - 0.5) then
+                skipped_ids[seg.id] = true
+                mp.commandv("seek", seg.end_t, "absolute", "exact")
+                local label = cat_labels[seg.category] or seg.category
+                toast("info", "qol-sb", "SponsorBlock: Skipped " .. label .. " (Ctrl+Z to undo)", 2.8)
+                return
+            end
+        end
+    end)
+
+    mp.add_key_binding(nil, "toggle-sponsorblock", function()
+        prefs.sponsorblock = not prefs.sponsorblock
+        save_prefs()
+        mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
+        toast(prefs.sponsorblock and "success" or "info", "qol-sb",
+            "YouTube SponsorBlock: " .. (prefs.sponsorblock and "ON" or "OFF"), 2.2)
+    end)
+end
+
+-- =============================================================================
+-- 9. Clip & GIF Exporter (FFmpeg, from A-B Loop -> Pictures\mpv Clips\)
+-- =============================================================================
+do
+    local function get_ab_range()
+        local a = mp.get_property_number("ab-loop-a")
+        local b = mp.get_property_number("ab-loop-b")
+        if not a or not b then
+            toast("warn", "qol-clip", "Set A-B Loop first (press 'l' at start, then 'l' at end)", 3.5)
+            return nil, nil
+        end
+        if b < a then a, b = b, a end
+        if (b - a) < 0.2 then
+            toast("warn", "qol-clip", "Clip range is too short", 2.5)
+            return nil, nil
+        end
+        return a, b
+    end
+
+    local function export_clip(kind)
+        if mp.get_property_bool("idle-active", true) then return end
+        local raw_path = mp.get_property("path") or ""
+        if raw_path == "" or raw_path:match("^[%a%+%-%.]+://") then
+            toast("warn", "qol-clip", "Clip export currently works on local video files", 3.0)
+            return
+        end
+        local a, b = get_ab_range()
+        if not a then return end
+
+        local src = normalize_path(raw_path)
+        local rel = compute_media_rel_folder()
+        local target_dir = utils.join_path(clips_base_dir, rel)
+        if not ensure_dir(target_dir) then
+            ensure_dir(clips_base_dir)
+            target_dir = clips_base_dir
+            rel = ""
+        end
+
+        local base = sanitize(clean_title(mp.get_property("filename") or "clip"))
+        local stamp = fmt_time(a):gsub(":", "_") .. "-" .. fmt_time(b):gsub(":", "_")
+        local ext = (kind == "gif") and ".gif" or ".mp4"
+        local out_file = utils.join_path(target_dir, string.format("%s [%s]%s", base, stamp, ext))
+        local duration = string.format("%.3f", b - a)
+        local start_s = string.format("%.3f", a)
+
+        local args
+        if kind == "gif" then
+            if (b - a) > 20 then
+                toast("warn", "qol-clip", "GIFs should be 20s or shorter (use MP4 for longer clips)", 3.5)
+                return
+            end
+            args = {
+                "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src,
+                "-vf", "fps=15,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+                "-loop", "0", out_file,
+            }
+        else
+            args = {
+                "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src,
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_file,
+            }
+        end
+
+        toast("info", "qol-clip", "Exporting " .. kind:upper() .. " clip (" .. fmt_time(b - a) .. ")...", 6.0)
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = false,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = args,
+        }, function(ok, res)
+            if ok and res and res.status == 0 then
+                local label = rel ~= "" and ("mpv Clips\\" .. rel:gsub("/", "\\")) or "mpv Clips"
+                toast("success", "qol-clip", kind:upper() .. " clip saved to " .. label, 3.5)
+            elseif not ok or (res and res.error_string == "init") then
+                toast("warn", "qol-clip", "FFmpeg not found — install via: winget install Gyan.FFmpeg", 4.5)
+            else
+                toast("error", "qol-clip", "Clip export failed (make sure FFmpeg is in PATH)", 3.5)
+            end
+        end)
+    end
+
+    mp.add_key_binding(nil, "clip-set-a", function()
+        local pos = mp.get_property_number("time-pos")
+        if not pos then return end
+        mp.set_property_number("ab-loop-a", pos)
+        toast("info", "qol-clip", "Clip Start (A) set at " .. fmt_time(pos), 2.0)
+    end)
+
+    mp.add_key_binding(nil, "clip-set-b", function()
+        local pos = mp.get_property_number("time-pos")
+        if not pos then return end
+        mp.set_property_number("ab-loop-b", pos)
+        toast("info", "qol-clip", "Clip End (B) set at " .. fmt_time(pos), 2.0)
+    end)
+
+    mp.add_key_binding(nil, "clip-clear-ab", function()
+        mp.set_property("ab-loop-a", "no")
+        mp.set_property("ab-loop-b", "no")
+        toast("info", "qol-clip", "A-B Loop cleared", 1.8)
+    end)
+
+    mp.add_key_binding(nil, "export-mp4", function() export_clip("mp4") end)
+    mp.add_key_binding(nil, "export-gif", function() export_clip("gif") end)
+    mp.add_key_binding(nil, "open-clips", function()
+        local dir = win_path(clips_base_dir)
+        ensure_dir(dir)
+        mp.command_native_async({
+            name = "subprocess", playback_only = false, detach = true,
+            args = { "explorer.exe", dir },
+        })
+    end)
+end
+
+-- =============================================================================
+-- 10. Scene Bookmarks (bookmarks.json + searchable jump picker)
+-- =============================================================================
+do
+    local bm_path = mp.command_native({ "expand-path", "~~/bookmarks.json" })
+    local bookmarks = read_json_file(bm_path) or {}
+
+    local function current_key()
+        return normalize_path(mp.get_property("path") or "")
+    end
+
+    mp.add_key_binding(nil, "bookmark-add", function()
+        local key = current_key()
+        local pos = mp.get_property_number("time-pos")
+        if not key or not pos then return end
+        local list = bookmarks[key] or {}
+        local ch = mp.get_property("chapter-metadata/title") or ""
+        local label = ch ~= "" and (fmt_time(pos) .. " — " .. ch) or ("Scene at " .. fmt_time(pos))
+        list[#list + 1] = { time = pos, label = label }
+        table.sort(list, function(a, b) return a.time < b.time end)
+        bookmarks[key] = list
+        write_json_file(bm_path, bookmarks)
+        toast("success", "qol-bm", "Bookmark saved: " .. label, 2.4)
+    end)
+
+    mp.add_key_binding(nil, "bookmark-list", function()
+        local key = current_key()
+        local list = key and bookmarks[key] or nil
+        if not list or #list == 0 then
+            toast("warn", "qol-bm", "No bookmarks for this video yet (press 'b' to save one)", 2.5)
+            return
+        end
+        local items = {}
+        for _, bm in ipairs(list) do items[#items + 1] = bm.label end
+        mp_input.select({
+            prompt = "Jump to Bookmark:",
+            items = items,
+            submit = function(idx)
+                local chosen = list[idx]
+                if chosen then
+                    mp.commandv("seek", chosen.time, "absolute", "exact")
+                    toast("info", "qol-bm", "Jumped to " .. chosen.label, 2.0)
+                end
+            end,
+        })
+    end)
+
+    mp.add_key_binding(nil, "bookmark-clear", function()
+        local key = current_key()
+        if not key or not bookmarks[key] or #bookmarks[key] == 0 then
+            toast("info", "qol-bm", "No bookmarks to clear", 1.8)
+            return
+        end
+        bookmarks[key] = nil
+        write_json_file(bm_path, bookmarks)
+        toast("info", "qol-bm", "Cleared bookmarks for this video", 2.0)
+    end)
+end
+
+-- =============================================================================
+-- 11. On-Demand mpv Update Checker & Updater
+-- =============================================================================
+do
+    local checking_update = false
+
+    mp.add_key_binding(nil, "check-updates", function()
+        if checking_update then return end
+        checking_update = true
+        toast("info", "qol-update", "Checking for mpv updates...", 4.0)
+
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = false,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = {
+                "curl.exe", "-sL", "--max-time", "10",
+                "-H", "User-Agent: mpv-win-updater",
+                "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest",
+            },
+        }, function(success, res)
+            checking_update = false
+            if not success or not res or res.status ~= 0 or not res.stdout or res.stdout == "" then
+                toast("warn", "qol-update", "Could not check for updates (offline?)", 3.5)
+                return
+            end
+            local data = utils.parse_json(res.stdout)
+            if type(data) ~= "table" or not data.tag_name then
+                toast("warn", "qol-update", "Could not read GitHub release info", 3.5)
+                return
+            end
+            local remote_tag = tostring(data.tag_name)
+            local remote_hash = nil
+            if type(data.assets) == "table" then
+                for _, a in ipairs(data.assets) do
+                    if type(a.name) == "string" and a.name:match("^mpv%-x86_64%-v3%-") then
+                        remote_hash = a.name:match("git%-([0-9a-f]+)")
+                        break
+                    end
+                end
+            end
+            local local_ver = mp.get_property("mpv-version") or ""
+            local local_hash = local_ver:match("%-g([0-9a-f]+)")
+            local is_same = false
+            if remote_hash and local_hash then
+                local n = math.min(#remote_hash, #local_hash)
+                if n >= 7 and remote_hash:sub(1, n):lower() == local_hash:sub(1, n):lower() then
+                    is_same = true
+                end
+            end
+            if is_same then
+                toast("success", "qol-update", "mpv is up to date (build " .. remote_tag .. ")", 3.5)
+            else
+                toast("warn", "qol-update", "New mpv build available (" .. remote_tag .. ") — use Update > Update mpv Now", 5.0)
+            end
+        end)
+    end)
+
+    mp.add_key_binding(nil, "run-updater", function()
+        local portable_path = win_path(mp.command_native({ "expand-path", "~~/../installer/update-mpv.ps1" }))
+        local localappdata = win_path(os.getenv("LOCALAPPDATA") or "")
+        local installed_path = win_path(utils.join_path(localappdata, "Programs\\mpv\\installer\\update-mpv.ps1"))
+        local script_path = utils.file_info(portable_path) and portable_path or installed_path
+        if not utils.file_info(script_path) then
+            toast("error", "qol-update", "Updater script not found", 3.0)
+            return
+        end
+        toast("info", "qol-update", "Launching mpv updater...", 2.0)
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = false,
+            detach = true,
+            args = {
+                "cmd.exe", "/c", "start", "mpv Updater",
+                "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path,
+            },
+        })
+        mp.add_timeout(0.3, function()
+            mp.commandv("quit-watch-later")
+        end)
+    end)
+end
+
+-- =============================================================================
+-- 12. Clean On-Screen Movie / Anime Titles (strips scene/torrent tags)
+-- =============================================================================
+local function format_pretty_title(filename)
+    if not filename or filename == "" then return nil end
+    local s = filename:gsub("%.[^%.]+$", "")
+    -- Strip bracketed release tags like [SubsPlease] or [YTS.MX]
+    s = s:gsub("%b[]", " ")
+    -- Replace dots/underscores with spaces
+    s = s:gsub("[_%.]+", " ")
+    s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+
+    -- TV/Anime S01E04 pattern
+    local before, sn, ep = s:match("^(.-)%s+[Ss](%d%d?)[%s%-]*[Ee](%d%d%d?)%f[%A]")
+    if before and before ~= "" then
+        before = before:gsub("[%(%s%-]+$", "")
+        return string.format("%s — S%02dE%02d", before, tonumber(sn), tonumber(ep))
+    end
+
+    -- Anime "Title - 04" pattern
+    local abefore, aep = s:match("^(.-)%s+%-%s+(%d%d%d?)%f[%A]")
+    if abefore and abefore ~= "" and tonumber(aep) and tonumber(aep) < 1900 then
+        abefore = abefore:gsub("[%(%s%-]+$", "")
+        return string.format("%s — Ep %02d", abefore, tonumber(aep))
+    end
+
+    -- Movie "Title (2008)" or "Title 2008 1080p..."
+    local s_padded = s .. " "
+    local mbefore, yr = s_padded:match("^(.-)%s+%((20%d%d)%)%s")
+    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+%((19%d%d)%)%s") end
+    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+(20%d%d)%s") end
+    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+(19%d%d)%s") end
+    if mbefore and #mbefore >= 2 then
+        mbefore = mbefore:gsub("[%(%s%-]+$", "")
+        return string.format("%s (%s)", mbefore, yr)
+    end
+
+    -- Strip trailing quality/codec tags if no year/episode matched
+    local lower = s:lower()
+    local cut = nil
+    for _, tok in ipairs({
+        " 2160p", " 1080p", " 720p", " 480p", " bluray", " bdrip", " brrip",
+        " webrip", " web-dl", " webdl", " hdtv", " remux", " x264", " x265", " hevc", " 10bit"
+    }) do
+        local pos = lower:find(tok, 1, true)
+        if pos and (not cut or pos < cut) then cut = pos end
+    end
+    if cut and cut > 2 then
+        s = s:sub(1, cut - 1)
+    end
+    s = s:gsub("%b()", " "):gsub("%s+", " "):gsub("[%s%-]+$", ""):gsub("^%s+", "")
+    return s ~= "" and s or nil
+end
+
+do
+    mp.register_event("file-loaded", function()
+        local path = mp.get_property("path") or ""
+        if path == "" or path:match("^[%a%+%-%.]+://") then return end
+        local filename = mp.get_property("filename") or ""
+        local media_title = mp.get_property("media-title") or ""
+        -- Only format if media-title is the raw filename (respect clean embedded MKV titles)
+        local stem = filename:gsub("%.[^%.]+$", "")
+        if media_title == filename or media_title == stem or media_title:find("1080p", 1, true) or media_title:find("720p", 1, true) or media_title:find("2160p", 1, true) or media_title:find("BluRay", 1, true) or media_title:find("WEBRip", 1, true) then
+            local pretty = format_pretty_title(filename)
+            if pretty then
+                mp.set_property("force-media-title", pretty)
+            end
+        end
+    end)
+end
+
+-- =============================================================================
+-- 13. Folder-Wise Media Browser (Browse subfolders & pick files cleanly)
+-- =============================================================================
+do
+    local video_exts = {
+        mkv = true, mp4 = true, m4v = true, webm = true, avi = true, mov = true,
+        wmv = true, flv = true, ts = true, m2ts = true, mts = true, mpg = true,
+        mpeg = true, ogv = true, rmvb = true, vob = true, ["3gp"] = true,
+    }
+
+    local function get_start_dir()
+        local path = mp.get_property("path") or ""
+        if path ~= "" and not path:match("^[%a%+%-%.]+://") then
+            local abs = normalize_path(path)
+            if abs then
+                local dir = utils.split_path(abs)
+                if dir and dir ~= "" then return dir:gsub("[\\/]+$", "") end
+            end
+        end
+        local videos = utils.join_path(userprofile, "Videos")
+        if utils.file_info(videos) then return videos end
+        return userprofile
+    end
+
+    local function parent_dir(dir)
+        local clean = dir:gsub("[\\/]+$", "")
+        local p = clean:match("^(.*)[\\/][^\\/]+$")
+        if p and p:match("^%a:$") then p = p .. "\\" end
+        return p
+    end
+
+    local function browse_dir(dir)
+        local dirs = utils.readdir(dir, "dirs") or {}
+        local files = utils.readdir(dir, "files") or {}
+        table.sort(dirs, function(a, b) return a:lower() < b:lower() end)
+        table.sort(files, function(a, b) return a:lower() < b:lower() end)
+
+        local cur_path = normalize_path(mp.get_property("path") or "") or ""
+        local entries = {}
+        local labels = {}
+
+        local up = parent_dir(dir)
+        if up and up ~= dir then
+            entries[#entries + 1] = { kind = "dir", path = up }
+            labels[#labels + 1] = "⬆  ..  (Parent Folder)"
+        end
+
+        for _, d in ipairs(dirs) do
+            if d:sub(1, 1) ~= "." then
+                entries[#entries + 1] = { kind = "dir", path = utils.join_path(dir, d) }
+                labels[#labels + 1] = "📁  " .. d .. "/"
+            end
+        end
+
+        for _, f in ipairs(files) do
+            local ext = (f:match("%.([^%.]+)$") or ""):lower()
+            if video_exts[ext] then
+                local full = utils.join_path(dir, f):gsub("/", "\\")
+                local is_cur = (full:lower() == cur_path:lower())
+                local pretty = format_pretty_title(f) or f
+                entries[#entries + 1] = { kind = "file", path = full }
+                labels[#labels + 1] = (is_cur and "▶  " or "🎬  ") .. pretty .. "   [" .. ext:upper() .. "]"
+            end
+        end
+
+        if #entries == 0 then
+            toast("warn", "qol-browse", "No videos or subfolders in " .. dir, 2.5)
+            return
+        end
+
+        local short_dir = dir:match("([^\\/]+)$") or dir
+        mp_input.select({
+            prompt = "Folder: " .. short_dir .. "  ",
+            items = labels,
+            submit = function(idx)
+                local chosen = entries[idx]
+                if not chosen then return end
+                if chosen.kind == "dir" then
+                    mp.add_timeout(0.05, function() browse_dir(chosen.path) end)
+                else
+                    mp.commandv("loadfile", chosen.path, "replace")
+                end
+            end,
+        })
+    end
+
+    mp.add_key_binding(nil, "browse-folder", function()
+        browse_dir(get_start_dir())
+    end)
+end
+
+-- =============================================================================
+-- 14. Keyless Online Subtitle Auto-Finder & Interactive Search (sub_helper.py)
+-- =============================================================================
+do
+    local helper_path = win_path(mp.command_native({ "expand-path", "~~/tools/sub_helper.py" }))
+    local python_exe = "python"
+    local searching = false
+    local auto_checked_paths = {}
+
+    local function has_any_subtitle()
+        local tracks = mp.get_property_native("track-list") or {}
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" then return true end
+        end
+        return false
+    end
+
+    local function run_sub_helper(args, callback)
+        if not utils.file_info(helper_path) then
+            toast("error", "qol-subdl", "Subtitle helper missing", 3.0)
+            return
+        end
+        local cmd = { python_exe, helper_path }
+        for _, a in ipairs(args) do cmd[#cmd + 1] = a end
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = false,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = cmd,
+        }, function(ok, res)
+            if not ok or (res and res.error_string == "init") then
+                callback(nil, "Python 3 not found in PATH — install Python for online subtitles")
+                return
+            end
+            if not res or not res.stdout or res.stdout == "" then
+                callback(nil, "Subtitle lookup failed (offline?)")
+                return
+            end
+            local parsed = utils.parse_json(res.stdout)
+            if type(parsed) ~= "table" then
+                callback(nil, "Unexpected response from subtitle helper")
+                return
+            end
+            if not parsed.ok then
+                callback(nil, parsed.error or "No subtitles found")
+                return
+            end
+            callback(parsed, nil)
+        end)
+    end
+
+    local function get_preferred_sub_langs()
+        local slang = mp.get_property_native("slang")
+        if type(slang) == "table" and #slang > 0 then
+            return table.concat(slang, ",")
+        end
+        return "eng"
+    end
+
+    local function search_subtitles_interactive()
+        local raw = mp.get_property("path") or ""
+        if raw == "" or raw:match("^[%a%+%-%.]+://") then
+            toast("warn", "qol-subdl", "Subtitle search works on local video files", 2.8)
+            return
+        end
+        if searching then return end
+        local vid = normalize_path(raw)
+        local langs = get_preferred_sub_langs()
+        searching = true
+        toast("info", "qol-subdl", "Searching online subtitles...", 8.0)
+
+        run_sub_helper({ "search", vid, langs }, function(data, err)
+            searching = false
+            if err or not data or not data.results or #data.results == 0 then
+                toast("warn", "qol-subdl", err or "No matching subtitles found", 3.2)
+                return
+            end
+            local labels = {}
+            for _, r in ipairs(data.results) do
+                labels[#labels + 1] = r.label
+            end
+            mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
+            mp_input.select({
+                prompt = "Select Subtitle to Download:",
+                items = labels,
+                submit = function(idx)
+                    local picked = data.results[idx]
+                    if not picked then return end
+                    toast("info", "qol-subdl", "Downloading subtitle...", 8.0)
+                    run_sub_helper({ "download", tostring(picked.index), vid }, function(dl, dl_err)
+                        if dl_err or not dl or not dl.path then
+                            toast("error", "qol-subdl", dl_err or "Download failed", 3.5)
+                            return
+                        end
+                        mp.commandv("sub-add", dl.path, "select")
+                        toast("success", "qol-subdl", "Subtitle loaded: " .. (dl.name or "saved"), 3.2)
+                    end)
+                end,
+            })
+        end)
+    end
+
+    mp.register_event("file-loaded", function()
+        if not prefs.auto_find_subs then return end
+        local raw = mp.get_property("path") or ""
+        if raw == "" or raw:match("^[%a%+%-%.]+://") then return end
+        local vid = normalize_path(raw)
+        if not vid or auto_checked_paths[vid] then return end
+
+        -- Wait 1.2s so embedded subs & saved sub_history restore finish first
+        mp.add_timeout(1.2, function()
+            local cur = normalize_path(mp.get_property("path") or "")
+            if cur ~= vid or has_any_subtitle() or auto_checked_paths[vid] then return end
+            auto_checked_paths[vid] = true
+            toast("info", "qol-subdl", "No subtitles found — searching online...", 6.0)
+            run_sub_helper({ "auto", vid, get_preferred_sub_langs() }, function(dl, err)
+                if normalize_path(mp.get_property("path") or "") ~= vid then return end
+                if err or not dl or not dl.path then
+                    toast("warn", "qol-subdl", "No online subtitles found automatically (try Ctrl+Shift+S)", 3.5)
+                    return
+                end
+                mp.commandv("sub-add", dl.path, "select")
+                local tag = dl.hash_match and " (Exact Sync)" or ""
+                toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. (dl.name or "saved"), 3.5)
+            end)
+        end)
+    end)
+
+    mp.add_key_binding(nil, "sub-search", search_subtitles_interactive)
+    mp.add_key_binding(nil, "toggle-auto-sub", function()
+        prefs.auto_find_subs = not prefs.auto_find_subs
+        save_prefs()
+        mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
+        toast(prefs.auto_find_subs and "success" or "info", "qol-subdl",
+            "Auto-Find Missing Subtitles: " .. (prefs.auto_find_subs and "ON" or "OFF"), 2.4)
+    end)
+end
+
+-- =============================================================================
+-- 15. Built-in Keyboard Shortcuts Cheat Sheet (F1)
+-- =============================================================================
+do
+    local shortcuts = {
+        "Space              Play / Pause",
+        "f / Double-Click   Toggle Fullscreen",
+        "Right-Click        Native Windows 11 Menu",
+        "Ctrl+O             Open Video File",
+        "Ctrl+V             Open YouTube / Web URL from Clipboard",
+        "Shift+P            Browse Folders & Pick Video",
+        "h                  Recently Watched History",
+        "← / →              Seek ±5s  (hold Shift for ±30s)",
+        "Ctrl+Z / Ctrl+Y    Undo / Redo Accidental Seek",
+        "k                  Skip Anime Intro (+85s)",
+        "Ctrl+Shift+S       Search & Download Subtitles Online",
+        "Ctrl+Shift+O       Load External Subtitle File",
+        "v / z / x          Toggle Subtitles / Sync Earlier / Later",
+        "Shift+G / Shift+F  Bigger / Smaller Subtitles",
+        "n                  Cycle Audio Presets (Night / Voice / Bass)",
+        "Ctrl+1 / 2 / 0     Anime4K Crisp / Soft / Off",
+        "d                  Toggle Debanding (Fix Color Banding)",
+        "b / Shift+B        Save Scene Bookmark / Jump to Bookmark",
+        "s / Shift+S        Organized Screenshot (With / Without Subs)",
+        "l                  Set A-B Loop (then Capture > Export MP4 / GIF)",
+        "Shift+I            Toggle Stats Overlay",
+    }
+
+    mp.add_key_binding(nil, "show-shortcuts", function()
+        mp_input.select({
+            prompt = "Keyboard Shortcuts (type to filter, Esc to close):",
+            items = shortcuts,
+            submit = function() end,
+        })
+    end)
+end

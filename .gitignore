@@ -1,0 +1,26 @@
+# Never commit binaries or archives
+*.exe
+*.dll
+*.7z
+*.zip
+*.otf
+*.ttf
+*.glsl
+
+# Never commit personal runtime state or logs
+watch_later/
+watch_history.jsonl
+sub_history.json
+bookmarks.json
+qol_prefs.json
+subliminal_creds.json
+screenshots/
+subtitles/
+*.log
+
+# Portable test output
+mpv-notty-portable/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
