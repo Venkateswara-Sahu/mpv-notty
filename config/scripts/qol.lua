@@ -228,7 +228,11 @@ do
         local tracks = mp.get_property_native("track-list") or {}
         for _, t in ipairs(tracks) do
             if t.type == "sub" and t.selected and t.external and t["external-filename"] then
-                return normalize_path(t["external-filename"])
+                local raw = t["external-filename"]
+                -- Only remember real local subtitle files (skip expiring YouTube edl:// or http:// URLs)
+                if not raw:match("^[%a%+%-%.]+://") then
+                    return normalize_path(raw)
+                end
             end
         end
         return nil
@@ -1091,20 +1095,27 @@ local function format_pretty_title(filename)
 end
 
 do
-    mp.register_event("file-loaded", function()
+    local function apply_clean_title()
         local path = mp.get_property("path") or ""
         if path == "" or path:match("^[%a%+%-%.]+://") then return end
         local filename = mp.get_property("filename") or ""
         local media_title = mp.get_property("media-title") or ""
-        -- Only format if media-title is the raw filename (respect clean embedded MKV titles)
+        -- Only format if media-title is the raw filename or has scene/release tags
         local stem = filename:gsub("%.[^%.]+$", "")
         if media_title == filename or media_title == stem or media_title:find("1080p", 1, true) or media_title:find("720p", 1, true) or media_title:find("2160p", 1, true) or media_title:find("BluRay", 1, true) or media_title:find("WEBRip", 1, true) then
             local pretty = format_pretty_title(filename)
             if pretty then
-                mp.set_property("force-media-title", pretty)
+                mp.set_property("file-local-options/force-media-title", pretty)
             end
         end
+    end
+
+    -- Clear any stale force-media-title before next playlist item loads, then apply per-file
+    -- inside on_preloaded so both the UI and watch_history.jsonl get the clean title!
+    mp.register_event("start-file", function()
+        mp.set_property("force-media-title", "")
     end)
+    mp.add_hook("on_preloaded", 50, apply_clean_title)
 end
 
 -- =============================================================================
