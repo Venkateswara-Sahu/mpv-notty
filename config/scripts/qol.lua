@@ -1400,7 +1400,19 @@ do
     local default_ytdl_format = mp.get_property("ytdl-format") or "bestvideo[height<=?1440]+bestaudio/best"
     local cached_url = nil
     local cached_options = nil
+    local switching_url = nil
     local fetching = false
+
+    -- Reset ytdl-format back to default when opening a different URL (prevents format_id bleed)
+    mp.register_event("start-file", function()
+        local url = mp.get_property("path") or ""
+        if switching_url and url == switching_url then
+            switching_url = nil
+        else
+            switching_url = nil
+            mp.set_property("ytdl-format", default_ytdl_format)
+        end
+    end)
 
     mp.register_event("file-loaded", function()
         local url = mp.get_property("path") or ""
@@ -1521,6 +1533,7 @@ do
                 if not chosen then return end
                 local pos = mp.get_property_number("time-pos", 0)
                 local was_paused = mp.get_property_bool("pause", false)
+                switching_url = url
                 mp.set_property("ytdl-format", chosen.fmt)
                 toast("info", "qol-qual", "Switching stream to " .. chosen.label .. "...", 3.5)
                 local opts = { pause = was_paused and "yes" or "no" }
