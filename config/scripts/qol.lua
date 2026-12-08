@@ -292,6 +292,13 @@ do
     mp.observe_property("sid", "native", function() schedule_record_sub(0.3) end)
     mp.observe_property("sub-delay", "number", function() if not restoring_sub then schedule_record_sub(0.6) end end)
     mp.register_event("shutdown", record_current_sub)
+
+    mp.add_key_binding(nil, "sub-delay-reset", function()
+        if mp.get_property_bool("idle-active", true) then return end
+        mp.set_property_number("sub-delay", 0)
+        record_current_sub()
+        toast("info", "qol-sub", "Subtitle Sync: Reset (0.0s)", 2.0)
+    end)
 end
 
 -- =============================================================================
@@ -1354,7 +1361,7 @@ do
         "k                  Skip Anime Intro (+85s)",
         "Ctrl+Shift+S       Search & Download Subtitles Online",
         "Ctrl+Shift+O       Load External Subtitle File",
-        "v / z / x          Toggle Subtitles / Sync Earlier / Later",
+        "v / z / x / Z      Toggle Subs / Sync Earlier / Later / Reset",
         "Shift+G / Shift+F  Bigger / Smaller Subtitles",
         "n                  Cycle Audio Presets (Night / Voice / Bass)",
         "Ctrl+1 / 2 / 0     Anime4K Crisp / Soft / Off",

@@ -29,7 +29,7 @@ A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for ani
 - **Everyday QoL Built Right In:**
   - **Clean On-Screen Titles:** Turns `The Dark Knight 2008 1080p BluRay...mkv` into `The Dark Knight (2008)`.
   - **Folder-Wise Media Browser (`Shift+P`)** + clean `autoload` (ignores subfolders and images).
-  - **Ad-Free YouTube + SponsorBlock (`Ctrl+V` & `Alt+Q`):** Highlights & auto-skips sponsor segments on your seekbar, plus press **`Alt+Q`** (`Video → Stream Quality...`) to switch stream resolution (4K/1440p/1080p60/720p/Audio Only) right inside mpv.
+  - **Ad-Free YouTube + SponsorBlock (`Ctrl+V` & `Alt+Q`):** Highlights & auto-skips sponsor segments on your seekbar, plus click the bottom-left **Video icon** (or press **`Alt+Q`**) on any YouTube/web stream to switch resolution (4K/1440p/1080p60/720p/Audio Only) right inside mpv.
   - **Optional Discord Rich Presence:** Pure LuaJIT Windows IPC (zero extra binaries, **OFF by default**) — toggle anytime under `System → Discord Rich Presence`.
   - **Clean Resume Playback:** Automatically remembers your exact timestamp, track selection, and subtitle sync on quit without restoring stale shaders or audio filters.
   - **Zero-Flicker Single-Instance Window** (`launcher/mpv-launcher.cs`).

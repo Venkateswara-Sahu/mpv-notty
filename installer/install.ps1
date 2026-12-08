@@ -362,6 +362,96 @@ end
     if ($mxNorm.Contains($oldHNorm)) {
         $mxNorm = $mxNorm.Replace($oldHNorm, $newHNorm)
     }
+
+    # Make bottom-left Video icon open Stream Quality Switcher on YouTube / web streams
+    $oldCyVid = @'
+    -- video tracks button
+    ne = new_element('cy_video', 'button')
+    ne.enabled = (#tracks_osc.video > 0)
+    ne.off = (get_track('video') == 0)
+    ne.visible = (osc_param.playresx >= 550 - outeroffset)
+    ne.content = icons.video
+    ne.tooltip_style = osc_styles.tooltip
+    ne.flagF = function()
+        return mp.get_property("current-tracks/video/lang")
+    end
+    ne.tooltipF = function()
+        local track_id = get_track("video")
+        if track_id ~= 0 then
+            local total = #tracks_osc.video
+            local message = string.format("%s (%d ∕ %d):", texts.video, track_id, total)
+            local prop_lang = mp.get_property("current-tracks/video/lang")
+            local prop_title = mp.get_property("current-tracks/video/title")
+            return tooltip_parts(message, prop_lang, prop_title)
+        end
+        return (not ne.enabled) and texts.novideo or texts.off, ""
+    end
+    ne.nothingavailable = texts.novideo
+    ne.eventresponder['mbtn_left_up'] =
+        function()
+            toggle_track_menu('video')
+        end
+    ne.eventresponder['enter'] =
+        function()
+            toggle_track_menu('video')
+        end
+'@
+    $newCyVid = @'
+    -- video tracks button (opens Stream Quality Switcher on YouTube / web streams)
+    ne = new_element('cy_video', 'button')
+    local is_web_stream = ((mp.get_property("path") or ""):match("^https?://") ~= nil)
+    ne.enabled = is_web_stream or (#tracks_osc.video > 0)
+    ne.off = (not is_web_stream) and (get_track('video') == 0)
+    ne.visible = (osc_param.playresx >= 550 - outeroffset)
+    ne.content = icons.video
+    ne.tooltip_style = osc_styles.tooltip
+    ne.flagF = function()
+        if (mp.get_property("path") or ""):match("^https?://") then return nil end
+        return mp.get_property("current-tracks/video/lang")
+    end
+    ne.tooltipF = function()
+        if (mp.get_property("path") or ""):match("^https?://") then
+            local h = mp.get_property_number("video-params/h", 0)
+            local q = h > 0 and (tostring(h) .. "p") or "Audio Only"
+            return "Stream Quality (" .. q .. ") — Click to switch", ""
+        end
+        local track_id = get_track("video")
+        if track_id ~= 0 then
+            local total = #tracks_osc.video
+            local message = string.format("%s (%d ∕ %d):", texts.video, track_id, total)
+            local prop_lang = mp.get_property("current-tracks/video/lang")
+            local prop_title = mp.get_property("current-tracks/video/title")
+            return tooltip_parts(message, prop_lang, prop_title)
+        end
+        return (not ne.enabled) and texts.novideo or texts.off, ""
+    end
+    ne.nothingavailable = texts.novideo
+    ne.eventresponder['mbtn_left_up'] =
+        function()
+            if (mp.get_property("path") or ""):match("^https?://") then
+                close_track_menu()
+                close_adv_menu()
+                mp.commandv("script-binding", "qol/stream-quality")
+            else
+                toggle_track_menu('video')
+            end
+        end
+    ne.eventresponder['enter'] =
+        function()
+            if (mp.get_property("path") or ""):match("^https?://") then
+                close_track_menu()
+                close_adv_menu()
+                mp.commandv("script-binding", "qol/stream-quality")
+            else
+                toggle_track_menu('video')
+            end
+        end
+'@
+    $oldVNorm = $oldCyVid.Replace("`r`n", "`n")
+    $newVNorm = $newCyVid.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldVNorm)) {
+        $mxNorm = $mxNorm.Replace($oldVNorm, $newVNorm)
+    }
     [System.IO.File]::WriteAllText($mxPath, $mxNorm, (New-Object System.Text.UTF8Encoding($false)))
 
     # 4. Copy mpv-notty configs, qol.lua, sub_helper.py & updater
