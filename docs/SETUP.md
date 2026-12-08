@@ -96,7 +96,9 @@ target-colorspace-hint=yes
 
 ## 6. Updating & Uninstalling
 
-- **Update mpv:** Inside mpv, click **System → Check for mpv Updates** (checks GitHub in the background without interrupting playback) or **System → Update mpv Now** (saves your current spot, closes mpv, updates binaries, leaves configs untouched).
+- **Check for updates:** Inside mpv, click **System → Check for Updates** — checks both `shinchiro` mpv builds and `mpv-notty` GitHub releases in parallel without interrupting playback.
+- **Update safely:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates mpv and managed `mpv-notty` scripts, creates a timestamped backup first, and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
+- **Optional Discord Rich Presence:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
 - **Uninstall cleanly:**
   ```powershell
   powershell -ExecutionPolicy Bypass -File .\installer\uninstall.ps1

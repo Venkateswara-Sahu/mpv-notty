@@ -1,6 +1,6 @@
 -- =============================================================================
--- qol.lua — Unified, modular QoL suite for mpv (ModernX toasts + Win11 menu state)
---   1. Auto-Remember External Subtitles (+ delay)
+-- qol.lua — Unified, modular QoL suite for mpv-notty (ModernX + Win11 Menu)
+--   1. Auto-Remember External Subtitles (+ delay, debounced & LRU-capped)
 --   2. Series / Season Screenshot Organizer
 --   3. Undo / Redo Accidental Seek
 --   4. Audio Presets (Default / Night Mode / Clear Voice / Bass Boost)
@@ -10,12 +10,29 @@
 --   8. YouTube SponsorBlock (with ModernX seekbar segments)
 --   9. Clip & GIF Exporter (FFmpeg, from A-B Loop -> Pictures\mpv Clips\)
 --  10. Scene Bookmarks (save & jump to favorite moments)
---  11. On-Demand mpv Update Checker & Updater
+--  11. On-Demand Update Checker & Safe Updater (mpv + mpv-notty releases)
+--  12. Clean On-Screen Movie / Anime Titles
+--  13. Folder-Wise Media Browser
+--  14. Keyless Online Subtitle Auto-Finder & Interactive Search
+--  15. Built-in Keyboard Shortcuts Cheat Sheet (F1)
+--  16. YouTube / Web Stream Quality Switcher (Alt+Q)
+--  17. Optional Discord Rich Presence (OFF by default, pure LuaJIT FFI)
 -- =============================================================================
 
 local mp = require("mp")
 local utils = require("mp.utils")
 local mp_input = require("mp.input")
+
+local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
+local NOTTY_VERSION = "1.1.0"
+do
+    local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
+    if vf then
+        local txt = (vf:read("*all") or ""):match("^%s*v?(%d+%.%d+%.%d+)")
+        vf:close()
+        if txt then NOTTY_VERSION = txt end
+    end
+end
 
 -- =============================================================================
 -- Shared Helpers & Persistent Preferences
@@ -35,6 +52,8 @@ local prefs = {
     auto_pause_minimize = true,
     sponsorblock = true,
     auto_find_subs = true,
+    discord_rpc = false,
+    discord_client_id = "448016723057049601",
 }
 
 local function read_json_file(path)
@@ -77,6 +96,7 @@ mp.set_property_bool("user-data/qol/auto-skip-oped", prefs.auto_skip_oped)
 mp.set_property_bool("user-data/qol/auto-pause-minimize", prefs.auto_pause_minimize)
 mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
 mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
+mp.set_property_bool("user-data/qol/discord-rpc", prefs.discord_rpc)
 
 local function toast(kind, source, text, duration)
     if duration then
@@ -178,13 +198,31 @@ local function ensure_dir(dir)
 end
 
 -- =============================================================================
--- 1. Auto-Remember External Subtitles (+ delay)
+-- 1. Auto-Remember External Subtitles (+ delay, debounced & LRU-capped at 500)
 -- =============================================================================
 do
     local sub_history_path = mp.command_native({ "expand-path", "~~/sub_history.json" })
     local sub_history = read_json_file(sub_history_path) or {}
     local current_video_key = nil
     local restoring_sub = false
+    local save_timer = nil
+    local MAX_SUB_HISTORY = 500
+
+    local function prune_sub_history()
+        local keys = {}
+        for k, v in pairs(sub_history) do
+            if type(v) == "table" and v.sub then
+                keys[#keys + 1] = { k = k, ts = tonumber(v.ts) or 0 }
+            else
+                sub_history[k] = nil
+            end
+        end
+        if #keys <= MAX_SUB_HISTORY then return end
+        table.sort(keys, function(a, b) return a.ts > b.ts end)
+        for i = MAX_SUB_HISTORY + 1, #keys do
+            sub_history[keys[i].k] = nil
+        end
+    end
 
     local function get_active_external_sub()
         local tracks = mp.get_property_native("track-list") or {}
@@ -203,10 +241,19 @@ do
             local delay = mp.get_property_number("sub-delay", 0)
             local prev = sub_history[current_video_key]
             if not prev or prev.sub ~= ext_sub or math.abs((prev.delay or 0) - delay) > 0.01 then
-                sub_history[current_video_key] = { sub = ext_sub, delay = delay }
+                sub_history[current_video_key] = { sub = ext_sub, delay = delay, ts = os.time() }
+                prune_sub_history()
                 write_json_file(sub_history_path, sub_history)
             end
         end
+    end
+
+    local function schedule_record_sub(delay_sec)
+        if save_timer then save_timer:kill() end
+        save_timer = mp.add_timeout(delay_sec or 0.5, function()
+            save_timer = nil
+            record_current_sub()
+        end)
     end
 
     mp.register_event("file-loaded", function()
@@ -215,6 +262,7 @@ do
 
         local saved = sub_history[current_video_key]
         if saved and saved.sub and utils.file_info(saved.sub) then
+            saved.ts = os.time()
             local tracks = mp.get_property_native("track-list") or {}
             local already_id = nil
             for _, t in ipairs(tracks) do
@@ -241,8 +289,8 @@ do
         end
     end)
 
-    mp.observe_property("sid", "native", function() mp.add_timeout(0.25, record_current_sub) end)
-    mp.observe_property("sub-delay", "number", function() if not restoring_sub then record_current_sub() end end)
+    mp.observe_property("sid", "native", function() schedule_record_sub(0.3) end)
+    mp.observe_property("sub-delay", "number", function() if not restoring_sub then schedule_record_sub(0.6) end end)
     mp.register_event("shutdown", record_current_sub)
 end
 
@@ -417,7 +465,7 @@ do
             local w = mp.get_property_number("width", 0)
             local h = mp.get_property_number("height", 0)
             if w >= 2560 or h >= 1440 then
-                toast("warn", "qol-shader", "Skipped Anime4K on 1440p/4K video to keep Iris Xe smooth", 3.0)
+                toast("warn", "qol-shader", "Skipped Anime4K on 1440p/4K video to keep playback smooth", 3.0)
                 return
             end
             mp.commandv("no-osd", "change-list", "glsl-shaders", "set", shader_presets[mode].list)
@@ -832,16 +880,66 @@ do
 end
 
 -- =============================================================================
--- 11. On-Demand mpv Update Checker & Updater
+-- 11. On-Demand Update Checker & Updater (mpv + mpv-notty releases)
 -- =============================================================================
 do
     local checking_update = false
 
+    local function parse_semver(tag)
+        if not tag then return nil end
+        local a, b, c = tostring(tag):match("v?(%d+)%.(%d+)%.(%d+)")
+        if not a then return nil end
+        return tonumber(a), tonumber(b), tonumber(c)
+    end
+
+    local function is_newer_semver(remote_tag, local_tag)
+        local r1, r2, r3 = parse_semver(remote_tag)
+        local l1, l2, l3 = parse_semver(local_tag)
+        if not r1 or not l1 then return false end
+        if r1 ~= l1 then return r1 > l1 end
+        if r2 ~= l2 then return r2 > l2 end
+        return r3 > l3
+    end
+
     mp.add_key_binding(nil, "check-updates", function()
         if checking_update then return end
         checking_update = true
-        toast("info", "qol-update", "Checking for mpv updates...", 4.0)
+        toast("info", "qol-update", "Checking for mpv & mpv-notty updates...", 5.0)
 
+        local done = 0
+        local mpv_state = { ok = false, up_to_date = true, tag = "" }
+        local notty_state = { ok = false, up_to_date = true, tag = "v" .. NOTTY_VERSION }
+
+        local function finish_if_ready()
+            done = done + 1
+            if done < 2 then return end
+            checking_update = false
+
+            if not mpv_state.ok and not notty_state.ok then
+                toast("warn", "qol-update", "Could not check for updates (offline?)", 3.5)
+                return
+            end
+
+            local updates = {}
+            if mpv_state.ok and not mpv_state.up_to_date then
+                updates[#updates + 1] = "mpv (" .. mpv_state.tag .. ")"
+            end
+            if notty_state.ok and not notty_state.up_to_date then
+                updates[#updates + 1] = "mpv-notty (" .. notty_state.tag .. ")"
+            end
+
+            if #updates > 0 then
+                toast("warn", "qol-update",
+                    "Update available: " .. table.concat(updates, " & ") .. " — use System > Update mpv & Config", 5.5)
+            else
+                local parts = {}
+                if mpv_state.ok then parts[#parts + 1] = "mpv " .. mpv_state.tag end
+                parts[#parts + 1] = "mpv-notty v" .. NOTTY_VERSION
+                toast("success", "qol-update", "Up to date! (" .. table.concat(parts, " • ") .. ")", 4.0)
+            end
+        end
+
+        -- 1. Check shinchiro mpv build
         mp.command_native_async({
             name = "subprocess",
             playback_only = false,
@@ -849,44 +947,60 @@ do
             capture_stderr = true,
             args = {
                 "curl.exe", "-sL", "--max-time", "10",
-                "-H", "User-Agent: mpv-win-updater",
+                "-H", "User-Agent: mpv-notty-updater",
                 "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest",
             },
         }, function(success, res)
-            checking_update = false
-            if not success or not res or res.status ~= 0 or not res.stdout or res.stdout == "" then
-                toast("warn", "qol-update", "Could not check for updates (offline?)", 3.5)
-                return
-            end
-            local data = utils.parse_json(res.stdout)
-            if type(data) ~= "table" or not data.tag_name then
-                toast("warn", "qol-update", "Could not read GitHub release info", 3.5)
-                return
-            end
-            local remote_tag = tostring(data.tag_name)
-            local remote_hash = nil
-            if type(data.assets) == "table" then
-                for _, a in ipairs(data.assets) do
-                    if type(a.name) == "string" and a.name:match("^mpv%-x86_64%-v3%-") then
-                        remote_hash = a.name:match("git%-([0-9a-f]+)")
-                        break
+            if success and res and res.status == 0 and res.stdout and res.stdout ~= "" then
+                local data = utils.parse_json(res.stdout)
+                if type(data) == "table" and data.tag_name then
+                    mpv_state.ok = true
+                    mpv_state.tag = tostring(data.tag_name)
+                    local remote_hash = nil
+                    if type(data.assets) == "table" then
+                        for _, a in ipairs(data.assets) do
+                            if type(a.name) == "string" and a.name:match("^mpv%-x86_64%-v3%-") then
+                                remote_hash = a.name:match("git%-([0-9a-f]+)")
+                                break
+                            end
+                        end
                     end
+                    local local_ver = mp.get_property("mpv-version") or ""
+                    local local_hash = local_ver:match("%-g([0-9a-f]+)")
+                    local is_same = false
+                    if remote_hash and local_hash then
+                        local n = math.min(#remote_hash, #local_hash)
+                        if n >= 7 and remote_hash:sub(1, n):lower() == local_hash:sub(1, n):lower() then
+                            is_same = true
+                        end
+                    end
+                    mpv_state.up_to_date = is_same
                 end
             end
-            local local_ver = mp.get_property("mpv-version") or ""
-            local local_hash = local_ver:match("%-g([0-9a-f]+)")
-            local is_same = false
-            if remote_hash and local_hash then
-                local n = math.min(#remote_hash, #local_hash)
-                if n >= 7 and remote_hash:sub(1, n):lower() == local_hash:sub(1, n):lower() then
-                    is_same = true
+            finish_if_ready()
+        end)
+
+        -- 2. Check mpv-notty GitHub release
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = false,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = {
+                "curl.exe", "-sL", "--max-time", "10",
+                "-H", "User-Agent: mpv-notty-updater",
+                "https://api.github.com/repos/" .. NOTTY_REPO .. "/releases/latest",
+            },
+        }, function(success, res)
+            if success and res and res.status == 0 and res.stdout and res.stdout ~= "" then
+                local data = utils.parse_json(res.stdout)
+                if type(data) == "table" and data.tag_name then
+                    notty_state.ok = true
+                    notty_state.tag = tostring(data.tag_name)
+                    notty_state.up_to_date = not is_newer_semver(data.tag_name, NOTTY_VERSION)
                 end
             end
-            if is_same then
-                toast("success", "qol-update", "mpv is up to date (build " .. remote_tag .. ")", 3.5)
-            else
-                toast("warn", "qol-update", "New mpv build available (" .. remote_tag .. ") — use Update > Update mpv Now", 5.0)
-            end
+            finish_if_ready()
         end)
     end)
 
@@ -899,13 +1013,13 @@ do
             toast("error", "qol-update", "Updater script not found", 3.0)
             return
         end
-        toast("info", "qol-update", "Launching mpv updater...", 2.0)
+        toast("info", "qol-update", "Launching mpv-notty updater...", 2.0)
         mp.command_native_async({
             name = "subprocess",
             playback_only = false,
             detach = true,
             args = {
-                "cmd.exe", "/c", "start", "mpv Updater",
+                "cmd.exe", "/c", "start", "mpv-notty Updater",
                 "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script_path,
             },
         })
@@ -1085,6 +1199,7 @@ do
     local python_exe = "python"
     local searching = false
     local auto_checked_paths = {}
+    local auto_checked_count = 0
 
     local function has_any_subtitle()
         local tracks = mp.get_property_native("track-list") or {}
@@ -1094,7 +1209,7 @@ do
         return false
     end
 
-    local function run_sub_helper(args, callback)
+    local function run_sub_helper(args, callback, playback_only)
         if not utils.file_info(helper_path) then
             toast("error", "qol-subdl", "Subtitle helper missing", 3.0)
             return
@@ -1103,7 +1218,7 @@ do
         for _, a in ipairs(args) do cmd[#cmd + 1] = a end
         mp.command_native_async({
             name = "subprocess",
-            playback_only = false,
+            playback_only = playback_only == true,
             capture_stdout = true,
             capture_stderr = true,
             args = cmd,
@@ -1191,7 +1306,12 @@ do
         mp.add_timeout(1.2, function()
             local cur = normalize_path(mp.get_property("path") or "")
             if cur ~= vid or has_any_subtitle() or auto_checked_paths[vid] then return end
+            if auto_checked_count >= 200 then
+                auto_checked_paths = {}
+                auto_checked_count = 0
+            end
             auto_checked_paths[vid] = true
+            auto_checked_count = auto_checked_count + 1
             toast("info", "qol-subdl", "No subtitles found — searching online...", 6.0)
             run_sub_helper({ "auto", vid, get_preferred_sub_langs() }, function(dl, err)
                 if normalize_path(mp.get_property("path") or "") ~= vid then return end
@@ -1202,7 +1322,7 @@ do
                 mp.commandv("sub-add", dl.path, "select")
                 local tag = dl.hash_match and " (Exact Sync)" or ""
                 toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. (dl.name or "saved"), 3.5)
-            end)
+            end, true)
         end)
     end)
 
@@ -1226,6 +1346,7 @@ do
         "Right-Click        Native Windows 11 Menu",
         "Ctrl+O             Open Video File",
         "Ctrl+V             Open YouTube / Web URL from Clipboard",
+        "Alt+Q              Switch YouTube / Web Stream Quality",
         "Shift+P            Browse Folders & Pick Video",
         "h                  Recently Watched History",
         "← / →              Seek ±5s  (hold Shift for ±30s)",
@@ -1250,5 +1371,477 @@ do
             items = shortcuts,
             submit = function() end,
         })
+    end)
+end
+
+
+-- =============================================================================
+-- 16. YouTube / Web Stream Quality Switcher (Alt+Q)
+-- =============================================================================
+do
+    local default_ytdl_format = mp.get_property("ytdl-format") or "bestvideo[height<=?1440]+bestaudio/best"
+    local cached_url = nil
+    local cached_options = nil
+    local fetching = false
+
+    mp.register_event("file-loaded", function()
+        local url = mp.get_property("path") or ""
+        if url ~= cached_url then
+            cached_url = nil
+            cached_options = nil
+        end
+    end)
+
+    local function short_codec(vcodec)
+        if not vcodec or vcodec == "" or vcodec == "none" then return "" end
+        local lc = vcodec:lower()
+        if lc:find("^avc1") or lc:find("h264") then return "h264" end
+        if lc:find("^vp0?9") then return "vp9" end
+        if lc:find("^av01") then return "av1" end
+        if lc:find("^hev1") or lc:find("^hvc1") then return "hevc" end
+        return lc:match("^([%w]+)") or lc
+    end
+
+    local function codec_rank(codec)
+        if codec == "vp9" then return 3 end
+        if codec == "h264" then return 2 end
+        if codec == "hevc" then return 2 end
+        if codec == "av1" then return 1 end
+        return 0
+    end
+
+    local function build_quality_options(info)
+        local formats = type(info) == "table" and info.formats or nil
+        if type(formats) ~= "table" then return nil end
+
+        local buckets = {}
+        for _, f in ipairs(formats) do
+            local h = tonumber(f.height)
+            local vcodec = f.vcodec or ""
+            local ext = (f.ext or ""):lower()
+            if h and h >= 144 and vcodec ~= "none" and ext ~= "mhtml" and f.format_id then
+                local fps = tonumber(f.fps) or 30
+                local hi_fps = fps >= 50
+                local key = tostring(h) .. (hi_fps and "_60" or "_30")
+                local codec = short_codec(vcodec)
+                local tbr = tonumber(f.tbr) or tonumber(f.vbr) or 0
+                local has_audio = (f.acodec and f.acodec ~= "none")
+                local score = codec_rank(codec) * 100000 + tbr
+
+                local prev = buckets[key]
+                if not prev or score > prev.score then
+                    buckets[key] = {
+                        height = h,
+                        fps = math.floor(fps + 0.5),
+                        hi_fps = hi_fps,
+                        codec = codec,
+                        tbr = tbr,
+                        format_id = tostring(f.format_id),
+                        has_audio = has_audio,
+                        score = score,
+                    }
+                end
+            end
+        end
+
+        local list = {}
+        for _, v in pairs(buckets) do list[#list + 1] = v end
+        table.sort(list, function(a, b)
+            if a.height ~= b.height then return a.height > b.height end
+            return a.fps > b.fps
+        end)
+
+        local options = {
+            {
+                label = "Auto (Default — up to 1440p)",
+                fmt = default_ytdl_format,
+                height = 0,
+                fps = 0,
+            },
+        }
+        for _, v in ipairs(list) do
+            local tag = v.height >= 2160 and " (4K)" or (v.height >= 1440 and " (2K)" or "")
+            local fps_str = v.hi_fps and (" " .. tostring(v.fps) .. "fps") or ""
+            local codec_str = v.codec ~= "" and ("  [" .. v.codec .. "]") or ""
+            local br_str = v.tbr >= 1000 and string.format("  ~%.1f Mbps", v.tbr / 1000)
+                or (v.tbr > 0 and string.format("  ~%d kbps", math.floor(v.tbr)) or "")
+            local fmt_expr = v.has_audio and v.format_id or (v.format_id .. "+bestaudio/best")
+            options[#options + 1] = {
+                label = string.format("%dp%s%s%s%s", v.height, fps_str, tag, codec_str, br_str),
+                fmt = fmt_expr,
+                height = v.height,
+                fps = v.fps,
+            }
+        end
+        options[#options + 1] = {
+            label = "Audio Only (Best Audio)",
+            fmt = "bestaudio/best",
+            height = -1,
+            fps = 0,
+        }
+        return options
+    end
+
+    local function show_quality_picker(url, options)
+        local cur_h = mp.get_property_number("video-params/h", 0)
+        local cur_fps = mp.get_property_number("container-fps", 0)
+        local labels = {}
+        for _, opt in ipairs(options) do
+            local mark = ""
+            if opt.height > 0 and opt.height == cur_h then
+                local fps_match = (opt.fps >= 50 and cur_fps >= 50) or (opt.fps < 50 and cur_fps < 50)
+                if fps_match then mark = "  ★ Current" end
+            end
+            labels[#labels + 1] = opt.label .. mark
+        end
+
+        mp_input.select({
+            prompt = "Stream Quality:",
+            items = labels,
+            submit = function(idx)
+                local chosen = options[idx]
+                if not chosen then return end
+                local pos = mp.get_property_number("time-pos", 0)
+                local was_paused = mp.get_property_bool("pause", false)
+                mp.set_property("ytdl-format", chosen.fmt)
+                toast("info", "qol-qual", "Switching stream to " .. chosen.label .. "...", 3.5)
+                local opts = { pause = was_paused and "yes" or "no" }
+                if pos and pos > 2 then
+                    opts.start = string.format("%.1f", pos)
+                end
+                mp.command_native({ "loadfile", url, "replace", -1, opts })
+            end,
+        })
+    end
+
+    mp.add_key_binding(nil, "stream-quality", function()
+        local url = mp.get_property("path") or ""
+        if url == "" or not url:match("^https?://") then
+            toast("warn", "qol-qual", "Stream Quality switcher is for YouTube & web streams", 2.8)
+            return
+        end
+        if cached_url == url and cached_options and #cached_options > 1 then
+            show_quality_picker(url, cached_options)
+            return
+        end
+        if fetching then return end
+        fetching = true
+        toast("info", "qol-qual", "Fetching available stream qualities...", 8.0)
+
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = true,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = { "yt-dlp", "--no-playlist", "--no-warnings", "-J", url },
+        }, function(ok, res)
+            fetching = false
+            mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-qual")
+            if not ok or (res and res.error_string == "init") then
+                toast("warn", "qol-qual", "yt-dlp not found — install via: winget install yt-dlp.yt-dlp", 4.5)
+                return
+            end
+            if not res or res.status ~= 0 or not res.stdout or res.stdout == "" then
+                toast("warn", "qol-qual", "Could not fetch stream formats for this URL", 3.2)
+                return
+            end
+            local parsed = utils.parse_json(res.stdout)
+            local options = build_quality_options(parsed)
+            if not options or #options <= 2 then
+                toast("warn", "qol-qual", "No selectable video qualities found for this stream", 3.0)
+                return
+            end
+            cached_url = url
+            cached_options = options
+            if (mp.get_property("path") or "") == url then
+                show_quality_picker(url, options)
+            end
+        end)
+    end)
+end
+
+-- =============================================================================
+-- 17. Optional Discord Rich Presence (OFF by default, pure LuaJIT FFI)
+-- =============================================================================
+do
+    local ok_ffi, ffi = pcall(require, "ffi")
+    local rpc_available = false
+    local kernel32 = nil
+    local INVALID_HANDLE = nil
+    local drain_buf = nil
+    local bytes_out = nil
+    local bytes_avail = nil
+
+    if ok_ffi and ffi and ffi.os == "Windows" then
+        pcall(ffi.cdef, "void* CreateFileA(const char*, uint32_t, uint32_t, void*, uint32_t, uint32_t, void*);")
+        pcall(ffi.cdef, "int WriteFile(void*, const void*, uint32_t, uint32_t*, void*);")
+        pcall(ffi.cdef, "int ReadFile(void*, void*, uint32_t, uint32_t*, void*);")
+        pcall(ffi.cdef, "int PeekNamedPipe(void*, void*, uint32_t, uint32_t*, uint32_t*, uint32_t*);")
+        pcall(ffi.cdef, "int CloseHandle(void*);")
+        pcall(ffi.cdef, "uint32_t GetCurrentProcessId(void);")
+        local ok_k32, k32 = pcall(function() return ffi.C end)
+        if ok_k32 and k32 then
+            kernel32 = k32
+            INVALID_HANDLE = ffi.cast("void*", -1)
+            drain_buf = ffi.new("uint8_t[4096]")
+            bytes_out = ffi.new("uint32_t[1]")
+            bytes_avail = ffi.new("uint32_t[1]")
+            rpc_available = true
+        end
+    end
+
+    local pipe_handle = nil
+    local handshake_sent = false
+    local update_timer = nil
+    local keepalive_timer = nil
+    local nonce_seq = 0
+    local last_send_time = 0
+
+    local function u32le(n)
+        local b1 = n % 256; n = math.floor(n / 256)
+        local b2 = n % 256; n = math.floor(n / 256)
+        local b3 = n % 256; n = math.floor(n / 256)
+        local b4 = n % 256
+        return string.char(b1, b2, b3, b4)
+    end
+
+    local function rpc_drain()
+        if not pipe_handle then return end
+        for _ = 1, 8 do
+            bytes_avail[0] = 0
+            local ok = kernel32.PeekNamedPipe(pipe_handle, nil, 0, nil, bytes_avail, nil)
+            if ok == 0 then
+                kernel32.CloseHandle(pipe_handle)
+                pipe_handle = nil
+                handshake_sent = false
+                return
+            end
+            if bytes_avail[0] == 0 then return end
+            local to_read = math.min(tonumber(bytes_avail[0]), 4096)
+            bytes_out[0] = 0
+            if kernel32.ReadFile(pipe_handle, drain_buf, to_read, bytes_out, nil) == 0 then
+                kernel32.CloseHandle(pipe_handle)
+                pipe_handle = nil
+                handshake_sent = false
+                return
+            end
+        end
+    end
+
+    local function rpc_send_frame(opcode, payload_tbl)
+        if not pipe_handle then return false end
+        local json = utils.format_json(payload_tbl)
+        if not json then return false end
+        local frame = u32le(opcode) .. u32le(#json) .. json
+        bytes_out[0] = 0
+        local ok = kernel32.WriteFile(pipe_handle, frame, #frame, bytes_out, nil)
+        if ok == 0 then
+            kernel32.CloseHandle(pipe_handle)
+            pipe_handle = nil
+            handshake_sent = false
+            return false
+        end
+        rpc_drain()
+        return true
+    end
+
+    local function rpc_disconnect()
+        if update_timer then update_timer:kill(); update_timer = nil end
+        if pipe_handle then
+            pcall(rpc_send_frame, 2, {})
+            pcall(function() kernel32.CloseHandle(pipe_handle) end)
+            pipe_handle = nil
+        end
+        handshake_sent = false
+    end
+
+    local function rpc_connect()
+        if not rpc_available then return false end
+        if pipe_handle then return true end
+        local access = 0xC0000000 -- GENERIC_READ | GENERIC_WRITE
+        for i = 0, 9 do
+            local h = kernel32.CreateFileA("\\\\.\\pipe\\discord-ipc-" .. i, access, 0, nil, 3, 0, nil)
+            if h ~= nil and h ~= INVALID_HANDLE then
+                pipe_handle = h
+                local cid = tostring(prefs.discord_client_id or "448016723057049601")
+                if rpc_send_frame(0, { v = 1, client_id = cid }) then
+                    handshake_sent = true
+                    return true
+                end
+            end
+        end
+        return false
+    end
+
+    local function clamp_str(s, max_len)
+        s = tostring(s or "")
+        if #s < 2 then s = s .. "  " end
+        if #s > max_len then s = s:sub(1, max_len - 3) .. "..." end
+        return s
+    end
+
+    local function rpc_push_activity()
+        if not prefs.discord_rpc or not rpc_available then return end
+        if not pipe_handle then
+            if not rpc_connect() then return end
+            -- Give Discord ~400ms to finish handshake before first SET_ACTIVITY
+            if update_timer then update_timer:kill() end
+            update_timer = mp.add_timeout(0.4, function()
+                update_timer = nil
+                rpc_push_activity()
+            end)
+            return
+        end
+
+        rpc_drain()
+        if not pipe_handle then return end
+
+        local idle = mp.get_property_bool("idle-active", true)
+        local pid = tonumber(kernel32.GetCurrentProcessId()) or 1
+        nonce_seq = nonce_seq + 1
+        local nonce = "mpv-notty-" .. tostring(pid) .. "-" .. tostring(nonce_seq)
+
+        local activity
+        if idle then
+            activity = {
+                type = 3,
+                details = "Idle",
+                state = "Waiting for media",
+                assets = {
+                    large_image = "mpv",
+                    large_text = "mpv-notty",
+                    small_image = "player_stop",
+                    small_text = "Idle",
+                },
+            }
+        else
+            local title = mp.get_property("media-title") or mp.get_property("filename") or "Watching video"
+            local path = mp.get_property("path") or ""
+            local paused = mp.get_property_bool("pause", false)
+            local buffering = mp.get_property_bool("paused-for-cache", false)
+            local p_pos = mp.get_property_number("playlist-pos-1", 1)
+            local p_cnt = mp.get_property_number("playlist-count", 1)
+
+            local large_img = "mpv"
+            local large_txt = "mpv-notty"
+            if path:match("youtube%.com/") or path:match("youtu%.be/") then
+                large_img = "youtube"
+                large_txt = "YouTube via mpv-notty"
+            elseif path:match("^https?://") then
+                large_img = "mpv_stream"
+                large_txt = "Web Stream via mpv-notty"
+            end
+
+            local state_txt = buffering and "Buffering" or (paused and "Paused" or "Playing")
+            local small_img = (paused or buffering) and "player_pause" or "player_play"
+            if p_cnt > 1 then
+                state_txt = state_txt .. string.format("  [%d/%d]", p_pos, p_cnt)
+            end
+
+            activity = {
+                type = 3,
+                details = clamp_str(title, 120),
+                state = clamp_str(state_txt, 120),
+                assets = {
+                    large_image = large_img,
+                    large_text = large_txt,
+                    small_image = small_img,
+                    small_text = state_txt,
+                },
+            }
+
+            if not paused and not buffering then
+                local pos = mp.get_property_number("time-pos", nil)
+                local rem = mp.get_property_number("playtime-remaining", nil)
+                local dur = mp.get_property_number("duration", 0)
+                local now = os.time()
+                if pos and rem and dur > 0 and rem > 0 then
+                    activity.timestamps = {
+                        start = math.floor(now - pos),
+                        ["end"] = math.floor(now + rem),
+                    }
+                end
+            end
+        end
+
+        last_send_time = mp.get_time()
+        rpc_send_frame(1, {
+            cmd = "SET_ACTIVITY",
+            args = { pid = pid, activity = activity },
+            nonce = nonce,
+        })
+    end
+
+    local function schedule_rpc_update(delay_sec)
+        if not prefs.discord_rpc or not rpc_available then return end
+        local now = mp.get_time()
+        local wait = delay_sec or 0.6
+        if (now - last_send_time) < 2.0 then
+            wait = math.max(wait, 2.0 - (now - last_send_time))
+        end
+        if update_timer then update_timer:kill() end
+        update_timer = mp.add_timeout(wait, function()
+            update_timer = nil
+            rpc_push_activity()
+        end)
+    end
+
+    local function start_keepalive()
+        if keepalive_timer then keepalive_timer:kill() end
+        keepalive_timer = mp.add_periodic_timer(15, function()
+            if not prefs.discord_rpc then
+                if keepalive_timer then keepalive_timer:kill(); keepalive_timer = nil end
+                return
+            end
+            if not pipe_handle then
+                rpc_push_activity()
+            else
+                rpc_drain()
+            end
+        end)
+    end
+
+    local function stop_keepalive()
+        if keepalive_timer then keepalive_timer:kill(); keepalive_timer = nil end
+    end
+
+    if prefs.discord_rpc and rpc_available then
+        start_keepalive()
+        schedule_rpc_update(1.0)
+    end
+
+    mp.register_event("file-loaded", function() schedule_rpc_update(0.8) end)
+    mp.register_event("seek", function() schedule_rpc_update(0.6) end)
+    mp.observe_property("pause", "bool", function() schedule_rpc_update(0.4) end)
+    mp.observe_property("idle-active", "bool", function() schedule_rpc_update(0.5) end)
+    mp.observe_property("media-title", "string", function() schedule_rpc_update(0.8) end)
+    mp.observe_property("speed", "number", function() schedule_rpc_update(0.8) end)
+    mp.register_event("shutdown", function()
+        stop_keepalive()
+        rpc_disconnect()
+    end)
+
+    mp.add_key_binding(nil, "toggle-discord-rpc", function()
+        if not rpc_available then
+            toast("warn", "qol-rpc", "Discord RPC requires Windows LuaJIT mpv", 3.0)
+            return
+        end
+        prefs.discord_rpc = not prefs.discord_rpc
+        save_prefs()
+        mp.set_property_bool("user-data/qol/discord-rpc", prefs.discord_rpc)
+        if prefs.discord_rpc then
+            local connected = rpc_connect()
+            start_keepalive()
+            if connected then
+                schedule_rpc_update(0.4)
+                toast("success", "qol-rpc", "Discord Rich Presence: ON (Connected)", 2.6)
+            else
+                toast("info", "qol-rpc", "Discord Rich Presence: ON (waiting for Discord desktop app)", 3.2)
+            end
+        else
+            stop_keepalive()
+            rpc_disconnect()
+            toast("info", "qol-rpc", "Discord Rich Presence: OFF", 2.2)
+        end
     end)
 end

@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   mpv-notty installer for Windows 10/11 (x64) — Zero binaries committed to git.
   Downloads official upstream releases (shinchiro mpv, ModernX, thumbfast, autoload,
@@ -302,6 +302,7 @@ end
 
     # 4. Copy mpv-notty configs, qol.lua, sub_helper.py & updater
     Write-Host "[4/6] Installing mpv-notty configs, theme, and QoL scripts..." -ForegroundColor Yellow
+    Copy-Item "$RepoRoot\config\VERSION" (Join-Path $ConfigDir "VERSION") -Force
     Copy-Item "$RepoRoot\config\mpv.conf" (Join-Path $ConfigDir "mpv.conf") -Force
     Copy-Item "$RepoRoot\config\input.conf" (Join-Path $ConfigDir "input.conf") -Force
     Copy-Item "$RepoRoot\config\script-opts\*" $ScriptOptsDir -Force

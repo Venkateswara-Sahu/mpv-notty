@@ -29,11 +29,13 @@ A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for ani
 - **Everyday QoL Built Right In:**
   - **Clean On-Screen Titles:** Turns `The Dark Knight 2008 1080p BluRay...mkv` into `The Dark Knight (2008)`.
   - **Folder-Wise Media Browser (`Shift+P`)** + clean `autoload` (ignores subfolders and images).
-  - **Ad-Free YouTube + SponsorBlock (`Ctrl+V`):** Highlights sponsor segments right on your seekbar and auto-skips them.
+  - **Ad-Free YouTube + SponsorBlock (`Ctrl+V` & `Alt+Q`):** Highlights & auto-skips sponsor segments on your seekbar, plus press **`Alt+Q`** (`Video → Stream Quality...`) to switch stream resolution (4K/1440p/1080p60/720p/Audio Only) right inside mpv.
+  - **Optional Discord Rich Presence:** Pure LuaJIT Windows IPC (zero extra binaries, **OFF by default**) — toggle anytime under `System → Discord Rich Presence`.
+  - **Clean Resume Playback:** Automatically remembers your exact timestamp, track selection, and subtitle sync on quit without restoring stale shaders or audio filters.
   - **Zero-Flicker Single-Instance Window** (`launcher/mpv-launcher.cs`).
   - **Audio Presets (`n`):** Default / Night Mode (Dialogue Boost) / Clear Voice / Bass Boost.
   - **Smart Anime OP/ED Skip** (`k` for `+85s` + opt-in Auto-Skip OP/ED chapters).
-  - **Undo/Redo Seek** (`Ctrl+Z` / `Ctrl+Y`), **Auto-Pause on Minimize**, **Scene Bookmarks** (`b` / `Shift+B`), **Series/Season Screenshot Organizer** (`s`), **MP4 & GIF Clip Exporter**, **Shortcuts Cheat Sheet** (`F1`), and **On-Demand Updater**.
+  - **Undo/Redo Seek** (`Ctrl+Z` / `Ctrl+Y`), **Auto-Pause on Minimize**, **Scene Bookmarks** (`b` / `Shift+B`), **Series/Season Screenshot Organizer** (`s`), **MP4 & GIF Clip Exporter**, **Shortcuts Cheat Sheet** (`F1`), and **Safe Release Updater** (checks & updates both `mpv` and `mpv-notty` while backing up and preserving your personal tweaks).
 
 ---
 
@@ -61,6 +63,7 @@ For detailed setup, optional tools (`Python 3`, `FFmpeg`, `yt-dlp`), language co
 | `Right-Click` | Native Windows 11 menu (live `✓` checkmarks) |
 | `F1` | Searchable Keyboard Shortcuts cheat sheet |
 | `Ctrl+O` / `Ctrl+V` | Open file / Open YouTube or web URL from clipboard |
+| `Alt+Q` | Switch YouTube / web stream quality (4K / 1080p60 / 720p / Audio) |
 | `Shift+P` | Folder-wise media browser |
 | `h` | Recently watched history |
 | `Ctrl+Shift+S` / `Ctrl+Shift+O` | Search subtitles online / Load local subtitle file |
