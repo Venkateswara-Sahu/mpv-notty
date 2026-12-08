@@ -22,8 +22,8 @@ A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for ani
   - Native **Windows 11 dark-mode right-click menu** with live `✓` checkmarks and instant C++ file/folder/subtitle dialogs (with mpv 0.42's duplicate fallback menu disabled).
   - Top-left animated **`☰` menu** with full `↑`/`↓`/`←`/`→`/`Enter`/`Esc` keyboard navigation—never overrides volume while open.
 - **Keyless Online Subtitles + Persistent Memory:**
-  - Automatically finds and downloads matching subtitles (exact 64-bit file-hash + title/episode match, zero login or API key) when a video opens with none, following your `slang` language priority across **35+ languages**.
-  - Press **`Ctrl+Shift+S`** anytime to pick from the top 15 ranked matches right inside mpv.
+  - Press **`Ctrl+Shift+S`** anytime to search & pick from the top 15 ranked subtitle matches right inside mpv (exact 64-bit file-hash + title/episode match, zero login or API key, following your `slang` priority across **35+ languages**).
+  - Optionally enable **`Subtitles → Auto-Find Missing Subtitles`** (OFF by default — zero unprompted network requests on local files) to auto-download a match whenever a video has no subtitles.
   - Any external `.srt`/`.ass` you load manually (plus `z`/`x` sync offset) is remembered and auto-reloaded next time you reopen that video.
 - **Smooth & Laptop-Friendly Rendering:** `vo=gpu-next` + `d3d11` + `hwdec=auto-safe`, judder-free 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** shaders (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
 - **Everyday QoL Built Right In:**
@@ -35,7 +35,7 @@ A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for ani
   - **Zero-Flicker Single-Instance Window** (`launcher/mpv-launcher.cs`).
   - **Audio Presets (`n`):** Default / Night Mode (Dialogue Boost) / Clear Voice / Bass Boost.
   - **Smart Anime OP/ED Skip** (`k` for `+85s` + opt-in Auto-Skip OP/ED chapters).
-  - **Undo/Redo Seek** (`Ctrl+Z` / `Ctrl+Y`), **Auto-Pause on Minimize**, **Scene Bookmarks** (`b` / `Shift+B`), **Series/Season Screenshot Organizer** (`s`), **MP4 & GIF Clip Exporter**, **Shortcuts Cheat Sheet** (`F1`), and **Safe Release Updater** (checks & updates both `mpv` and `mpv-notty` while backing up and preserving your personal tweaks).
+  - **Undo/Redo Seek** (`Ctrl+Z` / `Ctrl+Y`), **Auto-Pause on Minimize**, **Scene Bookmarks** (`b` / `Shift+B`), **Series/Season Screenshot Organizer** (`s`), **MP4 & GIF Clip Exporter**, **Shortcuts Cheat Sheet** (`F1`), and **Safe Release Updater** (checks both `mpv` and `mpv-notty`, asks `[y/N]` before touching configs so mpv-only updaters stay completely untouched).
 
 ---
 

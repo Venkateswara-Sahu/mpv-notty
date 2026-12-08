@@ -15,6 +15,8 @@ param(
     [ValidateSet("", "Portable", "Standard", "DefaultPlayer")]
     [string]$Mode = "",
     [string]$PortableDir = "",
+    [ValidateSet("", "Laptop", "Dedicated")]
+    [string]$GpuProfile = "",
     [ValidateSet("v3", "standard")]
     [string]$CpuArch = "v3"
 )
@@ -29,6 +31,7 @@ Write-Host "    mpv-notty  |  Windows Setup" -ForegroundColor White
 Write-Host "  ==========================================" -ForegroundColor DarkRed
 Write-Host ""
 
+$interactive = (-not $Mode)
 if (-not $Mode) {
     Write-Host "Choose how you want to install mpv-notty:" -ForegroundColor Cyan
     Write-Host "  [1] Portable (Try it safely — zero registry, zero PATH, zero Start Menu changes)"
@@ -43,12 +46,19 @@ if (-not $Mode) {
     }
 }
 
-Write-Host ""
-Write-Host "GPU / Performance profile:" -ForegroundColor Cyan
-Write-Host "  [1] Laptop / Integrated GPU (Recommended — cool, quiet, 4K-safe)"
-Write-Host "  [2] Dedicated GPU (GTX / RTX / RX — enables profile=high-quality)"
-$gpuPick = Read-Host "Enter 1 or 2 [default: 1]"
-$useHighQuality = ($gpuPick -eq "2")
+if (-not $GpuProfile) {
+    if ($interactive) {
+        Write-Host ""
+        Write-Host "GPU / Performance profile:" -ForegroundColor Cyan
+        Write-Host "  [1] Laptop / Integrated GPU (Recommended — cool, quiet, 4K-safe)"
+        Write-Host "  [2] Dedicated GPU (GTX / RTX / RX — enables profile=high-quality)"
+        $gpuPick = Read-Host "Enter 1 or 2 [default: 1]"
+        $GpuProfile = if ($gpuPick -eq "2") { "Dedicated" } else { "Laptop" }
+    } else {
+        $GpuProfile = "Laptop"
+    }
+}
+$useHighQuality = ($GpuProfile -eq "Dedicated")
 
 if ($Mode -eq "Portable") {
     if (-not $PortableDir) {
@@ -297,6 +307,60 @@ end
     $newNorm = $newAdvOpen.Replace("`r`n", "`n")
     if ($mxNorm.Contains($oldNorm)) {
         $mxNorm = $mxNorm.Replace($oldNorm, $newNorm)
+    }
+
+    $oldAdvHover = @'
+                local hovered = mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1
+                local pressed = (m.pressed == r.index) and hovered
+                if pressed then
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. osc_color_convert(user_opts.seekbarfg_color) .. "\\alpha&H" .. fa .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(r.x0 + 3, r.y0 + dy + 1, r.x1 - 3, r.y1 + dy - 1,
+                        math.max(0, math.min(row_r, (r.y1 - r.y0) / 2 - 1)))
+                    ass:draw_stop()
+                elseif hovered then
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H3A3A3A&\\alpha&H" .. fa .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(r.x0 + 3, r.y0 + dy + 1, r.x1 - 3, r.y1 + dy - 1,
+                        math.max(0, math.min(row_r, (r.y1 - r.y0) / 2 - 1)))
+                    ass:draw_stop()
+                end
+'@
+    $newAdvHover = @'
+                local hovered = mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1
+                if hovered then m.selected = r.index end
+                local kb_sel = allow_hover and (m.selected == r.index)
+                local pressed = (m.pressed == r.index) and hovered
+                if pressed then
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. osc_color_convert(user_opts.seekbarfg_color) .. "\\alpha&H" .. fa .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(r.x0 + 3, r.y0 + dy + 1, r.x1 - 3, r.y1 + dy - 1,
+                        math.max(0, math.min(row_r, (r.y1 - r.y0) / 2 - 1)))
+                    ass:draw_stop()
+                elseif hovered or kb_sel then
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. (hovered and "2E2E38" or osc_color_convert(user_opts.seekbarfg_color)) .. "\\alpha&H" .. (hovered and fa or string.format("%02X", math.floor((1 - 0.32 * fade) * 255 + 0.5))) .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(r.x0 + 3, r.y0 + dy + 1, r.x1 - 3, r.y1 + dy - 1,
+                        math.max(0, math.min(row_r, (r.y1 - r.y0) / 2 - 1)))
+                    ass:draw_stop()
+                end
+'@
+    $oldHNorm = $oldAdvHover.Replace("`r`n", "`n")
+    $newHNorm = $newAdvHover.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldHNorm)) {
+        $mxNorm = $mxNorm.Replace($oldHNorm, $newHNorm)
     }
     [System.IO.File]::WriteAllText($mxPath, $mxNorm, (New-Object System.Text.UTF8Encoding($false)))
 

@@ -7,6 +7,7 @@
 param(
     [switch]$MpvOnly,
     [switch]$ConfigOnly,
+    [switch]$Yes,
     [switch]$NoPause
 )
 
@@ -97,41 +98,49 @@ if (-not $MpvOnly) {
             Write-Host "  mpv-notty config is already up to date (v$localNotty)." -ForegroundColor Green
         } else {
             Write-Host "  New mpv-notty release found: $remoteTag (installed: v$localNotty)" -ForegroundColor Yellow
-
-            # Backup existing config files first
-            $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-            $backupDir = Join-Path $configDir "backup-$stamp"
-            New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-            foreach ($relPath in @("VERSION", "input.conf", "mpv.conf", "scripts\qol.lua", "tools\sub_helper.py", "script-opts\modernx.conf")) {
-                $src = Join-Path $configDir $relPath
-                if (Test-Path $src) {
-                    $dst = Join-Path $backupDir $relPath
-                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
-                    Copy-Item $src $dst -Force
+            $proceed = $Yes -or $ConfigOnly
+            if (-not $proceed) {
+                $ans = Read-Host "  Update mpv-notty scripts to $remoteTag? (mpv.conf & tweaks stay untouched) [y/N]"
+                $proceed = ($ans -match "^[yY]")
+            }
+            if (-not $proceed) {
+                Write-Host "  Skipped mpv-notty config update (kept your current scripts untouched)." -ForegroundColor DarkGray
+            } else {
+                # Backup existing config files first
+                $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+                $backupDir = Join-Path $configDir "backup-$stamp"
+                New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+                foreach ($relPath in @("VERSION", "input.conf", "mpv.conf", "scripts\qol.lua", "tools\sub_helper.py", "script-opts\modernx.conf")) {
+                    $src = Join-Path $configDir $relPath
+                    if (Test-Path $src) {
+                        $dst = Join-Path $backupDir $relPath
+                        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dst) | Out-Null
+                        Copy-Item $src $dst -Force
+                    }
                 }
+                Write-Host "  Backed up current config to: $backupDir" -ForegroundColor DarkGray
+
+                # Fetch core managed files from the release tag (preserves mpv.conf, modernx.conf, qol_prefs.json, bookmarks)
+                $rawBase = "https://raw.githubusercontent.com/$nottyRepo/$remoteTag"
+                $managed = @(
+                    @{ Url = "$rawBase/config/scripts/qol.lua";              Dst = (Join-Path $configDir "scripts\qol.lua") },
+                    @{ Url = "$rawBase/config/tools/sub_helper.py";          Dst = (Join-Path $configDir "tools\sub_helper.py") },
+                    @{ Url = "$rawBase/config/input.conf";                   Dst = (Join-Path $configDir "input.conf") },
+                    @{ Url = "$rawBase/config/script-opts/autoload.conf";    Dst = (Join-Path $configDir "script-opts\autoload.conf") },
+                    @{ Url = "$rawBase/config/script-opts/select.conf";      Dst = (Join-Path $configDir "script-opts\select.conf") },
+                    @{ Url = "$rawBase/config/script-opts/thumbfast.conf";   Dst = (Join-Path $configDir "script-opts\thumbfast.conf") },
+                    @{ Url = "$rawBase/config/VERSION";                      Dst = (Join-Path $configDir "VERSION") },
+                    @{ Url = "$rawBase/installer/update-mpv.ps1";            Dst = (Join-Path $PSScriptRoot "update-mpv.ps1") }
+                )
+
+                foreach ($item in $managed) {
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $item.Dst) | Out-Null
+                    curl.exe -L --fail --silent --show-error -o $item.Dst $item.Url
+                }
+
+                Write-Host "  Updated mpv-notty scripts & menus to $remoteTag!" -ForegroundColor Green
+                Write-Host "  Preserved your personal mpv.conf, modernx.conf, preferences, and bookmarks." -ForegroundColor DarkGray
             }
-            Write-Host "  Backed up current config to: $backupDir" -ForegroundColor DarkGray
-
-            # Fetch core managed files from the release tag (preserves mpv.conf, modernx.conf, qol_prefs.json, bookmarks)
-            $rawBase = "https://raw.githubusercontent.com/$nottyRepo/$remoteTag"
-            $managed = @(
-                @{ Url = "$rawBase/config/scripts/qol.lua";              Dst = (Join-Path $configDir "scripts\qol.lua") },
-                @{ Url = "$rawBase/config/tools/sub_helper.py";          Dst = (Join-Path $configDir "tools\sub_helper.py") },
-                @{ Url = "$rawBase/config/input.conf";                   Dst = (Join-Path $configDir "input.conf") },
-                @{ Url = "$rawBase/config/script-opts/autoload.conf";    Dst = (Join-Path $configDir "script-opts\autoload.conf") },
-                @{ Url = "$rawBase/config/script-opts/select.conf";      Dst = (Join-Path $configDir "script-opts\select.conf") },
-                @{ Url = "$rawBase/config/script-opts/thumbfast.conf";   Dst = (Join-Path $configDir "script-opts\thumbfast.conf") },
-                @{ Url = "$rawBase/config/VERSION";                      Dst = (Join-Path $configDir "VERSION") },
-                @{ Url = "$rawBase/installer/update-mpv.ps1";            Dst = (Join-Path $PSScriptRoot "update-mpv.ps1") }
-            )
-
-            foreach ($item in $managed) {
-                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $item.Dst) | Out-Null
-                curl.exe -L --fail --silent --show-error -o $item.Dst $item.Url
-            }
-
-            Write-Host "  Updated mpv-notty scripts & menus to $remoteTag!" -ForegroundColor Green
-            Write-Host "  Preserved your personal mpv.conf, modernx.conf, preferences, and bookmarks." -ForegroundColor DarkGray
         }
     } catch {
         Write-Host "  Skipped mpv-notty config check (no release published yet or offline)." -ForegroundColor DarkGray

@@ -51,7 +51,7 @@ local prefs = {
     auto_skip_oped = false,
     auto_pause_minimize = true,
     sponsorblock = true,
-    auto_find_subs = true,
+    auto_find_subs = false,
     discord_rpc = false,
     discord_client_id = "448016723057049601",
 }
