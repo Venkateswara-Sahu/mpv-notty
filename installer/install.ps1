@@ -78,14 +78,14 @@ $FontsDir      = Join-Path $ConfigDir "fonts"
 $ToolsDir      = Join-Path $ConfigDir "tools"
 $TmpDir        = Join-Path $env:TEMP ("mpv_nocturne_dl_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 
-# Preserve any existing vanilla mpv config so uninstall.ps1 can restore it cleanly
+# Preserve any existing vanilla mpv config cleanly (Move-Item avoids leftover script conflicts like uosc/modernz)
 if ($Mode -ne "Portable" -and (Test-Path $ConfigDir)) {
     $isAlreadyNotty = (Test-Path (Join-Path $ConfigDir "VERSION")) -or (Test-Path (Join-Path $ConfigDir "scripts\qol.lua"))
     $existingItems  = Get-ChildItem -Path $ConfigDir -Force -ErrorAction SilentlyContinue
     if (-not $isAlreadyNotty -and $existingItems -and $existingItems.Count -gt 0) {
         $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
         $backupDir = Join-Path $env:APPDATA "mpv-backup-before-notty-$stamp"
-        Copy-Item -Path $ConfigDir -Destination $backupDir -Recurse -Force
+        Move-Item -Path $ConfigDir -Destination $backupDir -Force
         Write-Host ""
         Write-Host "Backed up your existing mpv config to: $backupDir" -ForegroundColor Cyan
         Write-Host "(Running uninstall.ps1 will offer to restore it automatically.)" -ForegroundColor DarkGray
