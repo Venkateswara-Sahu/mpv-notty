@@ -1313,14 +1313,187 @@ do
         end)
     end
 
+    local local_sub_exts = { srt = true, ass = true, ssa = true, vtt = true, sub = true, sup = true, idx = true }
+    local local_vid_exts = {
+        mkv = true, mp4 = true, m4v = true, webm = true, avi = true, mov = true,
+        wmv = true, flv = true, ts = true, m2ts = true, mts = true, mpg = true,
+        mpeg = true, ogv = true, rmvb = true, vob = true, ["3gp"] = true,
+    }
+    local lang_aliases = {
+        en = { "english", "eng", "en" }, eng = { "english", "eng", "en" },
+        es = { "spanish", "espanol", "castilian", "latino", "spa", "es" }, spa = { "spanish", "espanol", "castilian", "latino", "spa", "es" },
+        ["es-419"] = { "latin", "latino", "spanish", "spa", "es" },
+        hi = { "hindi", "hin", "hi" }, hin = { "hindi", "hin", "hi" },
+        fr = { "french", "francais", "fre", "fra", "fr" }, fre = { "french", "francais", "fre", "fra", "fr" }, fra = { "french", "francais", "fre", "fra", "fr" },
+        de = { "german", "deutsch", "ger", "deu", "de" }, ger = { "german", "deutsch", "ger", "deu", "de" }, deu = { "german", "deutsch", "ger", "deu", "de" },
+        pt = { "portuguese", "portugues", "brazilian", "por", "pt" }, por = { "portuguese", "portugues", "brazilian", "por", "pt" },
+        ["pt-br"] = { "brazilian", "portuguese", "pob", "pt-br", "pt" },
+        it = { "italian", "italiano", "ita", "it" }, ita = { "italian", "italiano", "ita", "it" },
+        ja = { "japanese", "jpn", "jap", "ja" }, jpn = { "japanese", "jpn", "jap", "ja" },
+        ko = { "korean", "kor", "ko" }, kor = { "korean", "kor", "ko" },
+        zh = { "chinese", "mandarin", "chi", "zho", "chs", "cht", "zh" }, chi = { "chinese", "mandarin", "chi", "zho", "chs", "cht", "zh" },
+        ar = { "arabic", "ara", "ar" }, ara = { "arabic", "ara", "ar" },
+        ru = { "russian", "rus", "ru" }, rus = { "russian", "rus", "ru" },
+        tr = { "turkish", "tur", "tr" }, tur = { "turkish", "tur", "tr" },
+        pl = { "polish", "pol", "pl" }, pol = { "polish", "pol", "pl" },
+        nl = { "dutch", "dut", "nld", "nl" }, dut = { "dutch", "dut", "nld", "nl" },
+        id = { "indonesian", "ind", "id" }, ind = { "indonesian", "ind", "id" },
+        vi = { "vietnamese", "vie", "vi" }, vie = { "vietnamese", "vie", "vi" },
+        th = { "thai", "tha", "th" }, tha = { "thai", "tha", "th" },
+        sv = { "swedish", "swe", "sv" }, swe = { "swedish", "swe", "sv" },
+        uk = { "ukrainian", "ukr", "uk" }, ukr = { "ukrainian", "ukr", "uk" },
+        ro = { "romanian", "rum", "ron", "ro" }, rum = { "romanian", "rum", "ron", "ro" },
+        cs = { "czech", "cze", "ces", "cs" }, cze = { "czech", "cze", "ces", "cs" },
+        el = { "greek", "gre", "ell", "el" }, gre = { "greek", "gre", "ell", "el" },
+        he = { "hebrew", "heb", "he" }, heb = { "hebrew", "heb", "he" },
+        hu = { "hungarian", "hun", "hu" }, hun = { "hungarian", "hun", "hu" },
+        fi = { "finnish", "fin", "fi" }, fin = { "finnish", "fin", "fi" },
+        no = { "norwegian", "nor", "no" }, nor = { "norwegian", "nor", "no" },
+        da = { "danish", "dan", "da" }, dan = { "danish", "dan", "da" },
+        bn = { "bengali", "ben", "bn" }, ben = { "bengali", "ben", "bn" },
+        ta = { "tamil", "tam", "ta" }, tam = { "tamil", "tam", "ta" },
+        te = { "telugu", "tel", "te" }, tel = { "telugu", "tel", "te" },
+        ur = { "urdu", "urd", "ur" }, urd = { "urdu", "urd", "ur" },
+        fa = { "persian", "farsi", "per", "fas", "fa" }, per = { "persian", "farsi", "per", "fas", "fa" },
+        ms = { "malay", "may", "msa", "ms" }, may = { "malay", "may", "msa", "ms" },
+    }
+
+    local function token_match(name_lower, tok)
+        return name_lower:find("%f[%a]" .. tok .. "%f[%A]") ~= nil
+    end
+
+    local function score_local_sub(fname, fsize, slang_list)
+        local lower = fname:lower()
+        local ext = (lower:match("%.([^%.]+)$") or "")
+        local score = 0
+
+        -- Language preference from mpv.conf slang (highest weight)
+        for rank, code in ipairs(slang_list) do
+            local key = code:lower():gsub("_", "-")
+            local aliases = lang_aliases[key] or lang_aliases[key:match("^([^%-]+)")] or { key }
+            local matched = false
+            for _, tok in ipairs(aliases) do
+                if token_match(lower, tok) then
+                    matched = true
+                    break
+                end
+            end
+            if matched then
+                score = score + (1000 - (rank - 1) * 50)
+                break
+            end
+        end
+
+        -- Prefer standard full dialogue over forced / SDH / commentary
+        if token_match(lower, "forced") or token_match(lower, "signs") then score = score - 40 end
+        if token_match(lower, "sdh") or token_match(lower, "cc") or token_match(lower, "commentary") then score = score - 15 end
+        if ext == "ass" or ext == "srt" then score = score + 10 end
+        -- Larger file gently breaks ties (full dialogue > tiny forced track)
+        score = score + math.min(25, math.floor((fsize or 0) / 4096))
+        return score
+    end
+
+    local function collect_subs_in_dir(dir_path, out, seen)
+        local files = utils.readdir(dir_path, "files")
+        if not files then return end
+        for _, f in ipairs(files) do
+            local ext = (f:match("%.([^%.]+)$") or ""):lower()
+            if local_sub_exts[ext] then
+                local full = win_path(utils.join_path(dir_path, f))
+                local key = full:lower()
+                if not seen[key] then
+                    seen[key] = true
+                    local info = utils.file_info(full)
+                    out[#out + 1] = { path = full, name = f, size = info and info.size or 0 }
+                end
+            end
+        end
+    end
+
+    -- Offline local torrent-subtitle loader (runs BEFORE any online lookup):
+    --   1. Always checks per-episode subfolder: <dir>\Subs\<video_stem>\ (TV/anime packs)
+    --   2. Only when folder has 1 real video (dedicated movie torrent folder):
+    --      checks <dir>\Subs\, <dir>\Subtitles\, <dir>\Sub\, and loose subs in <dir>\
+    --   Never cross-matches unrelated movies in a shared Videos\ or Downloads\ folder.
+    local function try_load_local_torrent_subs(vid)
+        local dir, fname = utils.split_path(vid)
+        if not dir or dir == "" or not fname or fname == "" then return false end
+        dir = dir:gsub("[\\/]+$", "")
+        local stem = fname:gsub("%.[^%.]+$", "")
+
+        local candidates = {}
+        local seen = {}
+
+        -- 1. Check per-episode subfolder: Subs\<stem>, Subtitles\<stem>, Sub\<stem>
+        local sub_dir_names = { "Subs", "Subtitles", "Sub" }
+        for _, sub_root in ipairs(sub_dir_names) do
+            local ep_dir = win_path(utils.join_path(utils.join_path(dir, sub_root), stem))
+            if utils.file_info(ep_dir) then
+                collect_subs_in_dir(ep_dir, candidates, seen)
+            end
+        end
+
+        -- 2. Count real (non-sample) videos in the current folder
+        local root_files = utils.readdir(dir, "files") or {}
+        local video_count = 0
+        for _, f in ipairs(root_files) do
+            local ext = (f:match("%.([^%.]+)$") or ""):lower()
+            if local_vid_exts[ext] then
+                local lf = f:lower()
+                if not lf:find("%f[%a]sample%f[%A]") then
+                    video_count = video_count + 1
+                end
+            end
+        end
+
+        -- Only scan shared Subs\ or loose folder subs if this is a single-movie folder
+        if video_count == 1 then
+            for _, sub_root in ipairs(sub_dir_names) do
+                local sdir = win_path(utils.join_path(dir, sub_root))
+                if utils.file_info(sdir) then
+                    collect_subs_in_dir(sdir, candidates, seen)
+                end
+            end
+            collect_subs_in_dir(dir, candidates, seen)
+        end
+
+        if #candidates == 0 then return false end
+
+        local slang_list = mp.get_property_native("slang")
+        if type(slang_list) ~= "table" or #slang_list == 0 then slang_list = { "eng", "en" } end
+        for _, c in ipairs(candidates) do
+            c.score = score_local_sub(c.name, c.size, slang_list)
+        end
+        table.sort(candidates, function(a, b)
+            if a.score ~= b.score then return a.score > b.score end
+            return a.name:lower() < b.name:lower()
+        end)
+
+        -- Load best local match as selected, and up to 4 additional tracks as available in CC menu
+        mp.commandv("sub-add", candidates[1].path, "select")
+        local extra_limit = math.min(#candidates, 5)
+        for i = 2, extra_limit do
+            mp.commandv("sub-add", candidates[i].path, "auto")
+        end
+        toast("success", "qol-subdl", "Loaded local subtitle: " .. candidates[1].name, 3.0)
+        return true
+    end
+
     mp.register_event("file-loaded", function()
-        if not prefs.auto_find_subs then return end
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then return end
         local vid = normalize_path(raw)
-        if not vid or auto_checked_paths[vid] then return end
+        if not vid then return end
 
-        -- Wait 1.2s so embedded subs & saved sub_history restore finish first
+        -- Step 1 (0.4s): Check local torrent Subs\ folders offline (works even when auto_find_subs is OFF)
+        mp.add_timeout(0.4, function()
+            local cur = normalize_path(mp.get_property("path") or "")
+            if cur ~= vid or has_any_subtitle() then return end
+            try_load_local_torrent_subs(vid)
+        end)
+
+        -- Step 2 (1.2s): Only if STILL no subtitles and user opted into Auto-Find, search online
+        if not prefs.auto_find_subs or auto_checked_paths[vid] then return end
         mp.add_timeout(1.2, function()
             local cur = normalize_path(mp.get_property("path") or "")
             if cur ~= vid or has_any_subtitle() or auto_checked_paths[vid] then return end

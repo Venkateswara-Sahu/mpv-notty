@@ -21,10 +21,11 @@ A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for ani
 - **Dual Menus That Actually Stay Out of Your Way:**
   - Native **Windows 11 dark-mode right-click menu** with live `✓` checkmarks and instant C++ file/folder/subtitle dialogs (with mpv 0.42's duplicate fallback menu disabled).
   - Top-left animated **`☰` menu** with full `↑`/`↓`/`←`/`→`/`Enter`/`Esc` keyboard navigation—never overrides volume while open.
-- **Keyless Online Subtitles + Persistent Memory:**
+- **Smart Local & Keyless Online Subtitles + Persistent Memory:**
+  - Automatically loads local subtitles from torrent-style `Subs/` / `Subtitles/` / `Subs/<episode>/` folders (ranked by your `slang` preference, non-SDH first) without ever cross-matching different movies in shared folders like `Videos\` or `Downloads\`.
   - Press **`Ctrl+Shift+S`** anytime to search & pick from the top 15 ranked subtitle matches right inside mpv (exact 64-bit file-hash + title/episode match, zero login or API key, following your `slang` priority across **35+ languages**).
-  - Optionally enable **`Subtitles → Auto-Find Missing Subtitles`** (OFF by default — zero unprompted network requests on local files) to auto-download a match whenever a video has no subtitles.
-  - Any external `.srt`/`.ass` you load manually (plus `z`/`x` sync offset) is remembered and auto-reloaded next time you reopen that video.
+  - Optionally enable **`Subtitles → Auto-Find Missing Subtitles`** (OFF by default — zero unprompted network requests on local files) to auto-download a match only when no local subtitle exists.
+  - Any external `.srt`/`.ass` you load manually (plus `z`/`x` sync offset, `Shift+Z` to reset) is remembered and auto-reloaded next time you reopen that video.
 - **Smooth & Laptop-Friendly Rendering:** `vo=gpu-next` + `d3d11` + `hwdec=auto-safe`, judder-free 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** shaders (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
 - **Everyday QoL Built Right In:**
   - **Clean On-Screen Titles:** Turns `The Dark Knight 2008 1080p BluRay...mkv` into `The Dark Knight (2008)`.
