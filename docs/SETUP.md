@@ -22,13 +22,14 @@ powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
    - Delete the folder at any time to remove everything cleanly.
 2. **Standard (`-Mode Standard`)** *(Default)*
    - Installs mpv to `%LOCALAPPDATA%\Programs\mpv`, configs to `%APPDATA%\mpv`, adds `mpv` to your User `PATH`, and creates a Start Menu shortcut.
-   - **Does not change your default video player** (VLC / Windows Media Player remain untouched).
+   - **Does not change your default video player** (`mpv.net`, VLC, and Windows Media Player remain untouched).
+   - If you already have a vanilla `%APPDATA%\mpv` config, it is automatically moved to `%APPDATA%\mpv-backup-before-notty-<timestamp>` (preventing leftover script conflicts) and can be restored in one step by `uninstall.ps1`.
 3. **Standard + Default Video Player (`-Mode DefaultPlayer`)**
    - Same as Standard, plus registers 24 common video formats (`.mkv`, `.mp4`, `.webm`, `.avi`, `.mov`, etc.) under `HKCU` and opens **Windows Settings → Default apps → mpv** so you can confirm with one click.
 
-> **Older pre-2015 CPU?** Pass `-CpuArch standard` to use shinchiro's non-AVX2 build:
+> **Non-interactive & older CPU flags:** Pass `-GpuProfile Laptop` or `-GpuProfile Dedicated`, or `-CpuArch standard` for pre-2015 CPUs without AVX2:
 > ```powershell
-> powershell -ExecutionPolicy Bypass -File .\installer\install.ps1 -CpuArch standard
+> powershell -ExecutionPolicy Bypass -File .\installer\install.ps1 -Mode Portable -GpuProfile Laptop -CpuArch standard
 > ```
 
 ---
@@ -66,7 +67,7 @@ Examples:
 - **Hindi subtitles (with English fallback):** `slang=hi,en`
 - **French subtitles:** `slang=fr,en`
 
-Both embedded MKV track selection **and** the online subtitle auto-finder (`sub_helper.py`) automatically follow `slang` in priority order across 35+ languages.
+Embedded MKV track selection, local torrent `Subs/` / `Subtitles/` folder auto-loading, **and** the online subtitle finder (`sub_helper.py`) all follow `slang` in priority order across 35+ languages.
 
 ---
 
@@ -97,11 +98,11 @@ target-colorspace-hint=yes
 ## 6. Updating & Uninstalling
 
 - **Check for updates:** Inside mpv, click **System → Check for Updates** — checks both `shinchiro` mpv builds and `mpv-notty` GitHub releases in parallel without interrupting playback.
-- **Update safely:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates mpv and managed `mpv-notty` scripts, creates a timestamped backup first, and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
+- **Update safely:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
 - **Optional Discord Rich Presence:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
-- **Uninstall cleanly:**
+- **Uninstall cleanly** *(works even if you deleted the cloned repo)*:
   ```powershell
-  powershell -ExecutionPolicy Bypass -File .\installer\uninstall.ps1
+  powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
   ```
   Removes binaries, Start Menu shortcut, `PATH` entry, and `HKCU` file associations—and automatically offers to restore your previous `%APPDATA%\mpv` config if one was backed up during install (otherwise asks before deleting `%APPDATA%\mpv`).
 

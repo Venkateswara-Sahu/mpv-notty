@@ -1,5 +1,10 @@
 # mpv-notty
 
+[![Release](https://img.shields.io/github/v/release/Venkateswara-Sahu/mpv-notty?style=flat-square&color=E85D4A)](https://github.com/Venkateswara-Sahu/mpv-notty/releases/latest)
+[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-1f6feb?style=flat-square&logo=windows)](docs/SETUP.md)
+[![Zero Binaries](https://img.shields.io/badge/Zero%20Binaries-Source%20Only-2ea043?style=flat-square)](#quick-install-windows-10--11-x64)
+[![License: MIT](https://img.shields.io/github/license/Venkateswara-Sahu/mpv-notty?style=flat-square)](LICENSE)
+
 A sleek, opinionated, zero-bloat **mpv** setup for Windows 10/11—built for anime, movies, and ad-free web streaming on both laptops and desktops.
 
 > **Zero binary blobs in git.** The installer pulls official upstream releases directly from GitHub (`shinchiro/mpv-winbuild-cmake`, `ModernX`, `mpv-menu-plugin`, `thumbfast`, `Anime4K`) and compiles the tiny single-instance launcher locally from source.
@@ -49,9 +54,14 @@ powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 ```
 
 Choose from **3 modes** during install:
-1. **Portable** — zero registry, PATH, or Start Menu changes (delete the folder to remove).
-2. **Standard** *(Default)* — installs to `LocalAppData` + Start Menu, **leaving your current default player untouched**.
+1. **Portable** — zero registry, `PATH`, or Start Menu changes (delete the folder to remove).
+2. **Standard** *(Default)* — installs to `LocalAppData` + Start Menu, **leaving your current default player and `mpv.net` untouched**, and automatically backs up any existing `%APPDATA%\mpv` config so uninstalling restores it cleanly.
 3. **Default Video Player** — opt-in `HKCU` video format registration (no admin required) + opens Windows Default Apps.
+
+To uninstall later (and optionally restore your pre-existing `%APPDATA%\mpv` config):
+```powershell
+powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
+```
 
 For detailed setup, optional tools (`Python 3`, `FFmpeg`, `yt-dlp`), language config, HDR displays, and troubleshooting, see **[docs/SETUP.md](docs/SETUP.md)**.
 
@@ -68,6 +78,7 @@ For detailed setup, optional tools (`Python 3`, `FFmpeg`, `yt-dlp`), language co
 | `Shift+P` | Folder-wise media browser |
 | `h` | Recently watched history |
 | `Ctrl+Shift+S` / `Ctrl+Shift+O` | Search subtitles online / Load local subtitle file |
+| `z` / `x` / `Shift+Z` | Subtitle sync earlier (`-0.1s`) / later (`+0.1s`) / reset (`0.0s`) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo accidental seek |
 | `k` | Skip anime intro (`+85s`) |
 | `n` | Cycle audio presets (Default / Night Mode / Clear Voice / Bass Boost) |
