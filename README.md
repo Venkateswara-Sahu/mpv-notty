@@ -1,15 +1,15 @@
 # mpv-notty
 
 [![Release](https://img.shields.io/github/v/release/Venkateswara-Sahu/mpv-notty?style=flat-square&color=E85D4A)](https://github.com/Venkateswara-Sahu/mpv-notty/releases/latest)
-[![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-1f6feb?style=flat-square&logo=windows)](docs/SETUP.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-1f6feb?style=flat-square)](docs/SETUP.md)
 [![Zero Binaries](https://img.shields.io/badge/Zero%20Binaries-Source%20Only-2ea043?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/github/license/Venkateswara-Sahu/mpv-notty?style=flat-square)](LICENSE)
 
-A lightweight, zero-bloat **mpv** setup for Windows 10/11 — built for anime, movies, and ad-free YouTube on both laptops and desktops.
+A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X11)** — built for anime, movies, and ad-free YouTube on both laptops and desktops.
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **Zero binaries in git.** The installer fetches official upstream releases (`shinchiro/mpv-winbuild-cmake`, `ModernX`, `mpv-menu-plugin`, `thumbfast`, `autoload`, `Anime4K Fast`) and compiles the single-instance launcher locally from source.
+> **Zero binaries in git.** The installers fetch official upstream releases (`ModernX`, `thumbfast`, `autoload`, `Anime4K Fast`, plus `shinchiro` mpv & `mpv-menu-plugin` on Windows) and keep your repository 100% source-only.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI with Nocturne Coral theme" width="880" />
@@ -26,7 +26,7 @@ A lightweight, zero-bloat **mpv** setup for Windows 10/11 — built for anime, m
 
 ### UI & Menus
 - **Nocturne Coral Theme:** Matte obsidian panels, Cinema Coral (`#E85D4A`) seekbar & vertical volume bar, hover thumbnails, **72 language flags**, and animated toasts. *(3 extra palettes in [themes/README.md](themes/README.md).)*
-- **Dual Menus:** Native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`, mpv 0.42 duplicate menu disabled) alongside a full arrow-key navigable **`☰` menu** that never hijacks volume.
+- **Dual Menus & Cross-Platform Dialogs:** Arrow-key navigable ModernX **`☰` menu** that never hijacks volume — paired with a native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`) on Windows, and right-click ModernX **`☰` menu** + native **`kdialog`/`zenity`** file pickers & **Wayland/X11 clipboard** (`wl-paste`/`xclip`/`xsel`) on Linux.
 - **Clean On-Screen Titles:** Strips scene/torrent tags automatically (both on-screen and in watch history).
 
 ### Subtitles
@@ -35,19 +35,43 @@ A lightweight, zero-bloat **mpv** setup for Windows 10/11 — built for anime, m
 - **Persistent Memory & Reset:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` to shift, `Shift+Z` to reset to `0.0s`).
 
 ### Playback & Web Streams
-- **Laptop & Desktop Ready:** `vo=gpu-next` + `d3d11` + `hwdec=auto-safe`, smooth 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
+- **Laptop & Desktop Ready:** `vo=gpu-next` + `d3d11` *(Windows)* / `vulkan` *(Linux)* + `hwdec=auto-safe`, smooth 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
 - **Ad-Free YouTube (`Ctrl+V` & `Alt+Q`):** SponsorBlock seekbar segments + auto-skip, plus click the bottom-left **Video icon** (or press `Alt+Q`) to switch resolution (4K / 1440p / 1080p60 / 720p / Audio Only) right inside mpv.
 - **Clean Resume & Navigation:** Saves timestamp, track picks, and delays cleanly on quit (no stale filters/shaders); includes folder browser (`Shift+P`), undo/redo seek (`Ctrl+Z`/`Ctrl+Y`), anime intro skip (`k`), audio presets (`n`), scene bookmarks (`b`), and auto-pause on minimize.
 
 ### Tools & Maintenance
-- **Zero-Flicker Single Instance:** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) compiled locally via Windows' built-in `csc.exe`.
+- **Zero-Flicker Single Instance (Windows):** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) compiled locally via Windows' built-in `csc.exe`.
 - **Captures & Clips:** Series/season screenshot organizer (`s`) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`).
-- **Optional Discord Rich Presence:** Pure LuaJIT Windows IPC (**OFF by default**, zero background binaries or overhead).
-- **Safe Release Updater:** Checks both `shinchiro` mpv builds and `mpv-notty` releases, asks `[y/N]` before touching configs, backs up first, and preserves your personal `mpv.conf` & `modernx.conf`.
+- **Optional Discord Rich Presence (Windows):** Pure LuaJIT Windows IPC (**OFF by default**, zero background binaries or overhead).
+- **Safe Release Updater:** Checks `mpv-notty` releases *(and `shinchiro` mpv builds on Windows)* without interrupting playback; Windows updater backs up first and preserves your personal `mpv.conf` & `modernx.conf`.
 
 ---
 
 ## Install
+
+### Linux (Wayland & X11)
+
+```bash
+git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
+cd mpv-notty
+./installer/install.sh
+```
+
+Installs cleanly to `${XDG_CONFIG_HOME:-~/.config}/mpv`, **auto-backs up any existing config** before modifying, and supports non-interactive flags:
+
+```bash
+./installer/install.sh --yes --mode full --gpu laptop --theme coral
+```
+
+- **Modes:** `--mode full` *(default, includes Anime4K v4 Fast)* or `--mode minimal` *(skips shaders)*
+- **Themes:** `--theme coral|amber|cyan|silver`
+- **GPU:** `--gpu laptop|dedicated`
+- **Uninstall** *(offers one-step restore of your pre-existing config backup)*:
+  ```bash
+  ~/.config/mpv/installer/uninstall.sh
+  ```
+
+### Windows 10/11
 
 ```powershell
 git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
@@ -65,7 +89,7 @@ Pick one of **3 modes** (no Administrator privileges required):
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
 ```
 
-See **[docs/SETUP.md](docs/SETUP.md)** for optional tools (`Python 3`, `FFmpeg`, `yt-dlp`), language config, HDR monitors, and troubleshooting.
+See **[docs/SETUP.md](docs/SETUP.md)** for Linux/Windows optional tools (`Python 3`, `FFmpeg`, `yt-dlp`, `wl-clipboard`/`xclip`, `kdialog`/`zenity`), language config, HDR monitors, and troubleshooting.
 
 ---
 
@@ -75,7 +99,7 @@ Press **`F1`** inside mpv anytime for the searchable cheat sheet.
 
 | Key | Action |
 |---|---|
-| `Right-Click` | Native Windows 11 menu (live `✓` checkmarks) |
+| `Right-Click` | Native Windows 11 menu *(Windows)* / Arrow-key ModernX `☰` menu *(Linux)* |
 | `F1` | Searchable keyboard shortcuts cheat sheet |
 | `Ctrl+O` / `Ctrl+V` | Open file / Open YouTube or web URL from clipboard |
 | `Alt+Q` | Switch YouTube / web stream quality *(or click bottom-left Video icon)* |
@@ -97,9 +121,14 @@ Press **`F1`** inside mpv anytime for the searchable cheat sheet.
 
 ```text
 mpv-notty/
-├── config/       # mpv.conf, input.conf, VERSION, script-opts/, scripts/qol.lua, tools/sub_helper.py
-├── installer/    # install.ps1 (3 modes + auto-backup), update-mpv.ps1, uninstall.ps1
-├── launcher/     # mpv-launcher.cs (zero-flicker single-instance C# launcher)
+├── config/
+│   ├── linux/    # Linux-adapted mpv.conf & input.conf (Wayland / X11 + ModernX right-click)
+│   ├── script-opts/  # modernx.conf, thumbfast.conf, autoload.conf, select.conf
+│   ├── scripts/  # qol.lua (cross-platform Windows + Linux QoL suite)
+│   ├── tools/    # sub_helper.py (cross-platform keyless online subtitle helper)
+│   └── ...       # Windows mpv.conf, input.conf, VERSION
+├── installer/    # install.sh / uninstall.sh (Linux) & install.ps1 / update-mpv.ps1 / uninstall.ps1 (Windows)
+├── launcher/     # mpv-launcher.cs (zero-flicker single-instance Windows C# launcher)
 ├── themes/       # Extra Nocturne accent palettes (Amber, Cyan, Silver)
 └── docs/         # Detailed setup, languages, GPU/HDR tuning & troubleshooting
 ```

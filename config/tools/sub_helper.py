@@ -4,7 +4,8 @@ Uses OpenSubtitles REST API (exact 64-bit file hash + smart title/episode fallba
 Requires only Python 3 standard library — ideal for portable / GitHub setups.
 
 Usage:
-  python sub_helper.py auto <video_path> [lang3]
+  python sub_helper.py auto <video_path> [lang3]       (Windows)
+  python3 sub_helper.py auto <video_path> [lang3]      (Linux)
   python sub_helper.py search <video_path> [lang3]
   python sub_helper.py download <index> <video_path>
 """
@@ -28,7 +29,12 @@ API_BASE = "https://rest.opensubtitles.org/search"
 CACHE_DIR = Path(tempfile.gettempdir()) / "mpv_sub_helper"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEARCH_CACHE = CACHE_DIR / "last_search.json"
-FALLBACK_SUB_DIR = Path(os.environ.get("APPDATA", "")) / "mpv" / "subtitles"
+if sys.platform == "win32":
+    FALLBACK_SUB_DIR = Path(os.environ.get("APPDATA", "")) / "mpv" / "subtitles"
+else:
+    _XDG_CONFIG = os.environ.get("XDG_CONFIG_HOME")
+    _CONFIG_ROOT = Path(_XDG_CONFIG) if _XDG_CONFIG else (Path.home() / ".config")
+    FALLBACK_SUB_DIR = _CONFIG_ROOT / "mpv" / "subtitles"
 
 # Map ISO-639-1 / ISO-639-2T / regional codes -> OpenSubtitles sublanguageid (ISO-639-2B)
 LANG_MAP = {

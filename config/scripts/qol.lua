@@ -1,5 +1,6 @@
 -- =============================================================================
--- qol.lua — Unified, modular QoL suite for mpv-notty (ModernX + Win11 Menu)
+-- qol.lua — Unified, modular QoL suite for mpv-notty (Windows & Linux)
+--   0. Native Linux File Dialogs (kdialog/zenity) & Clipboard (wl-paste/xclip/xsel)
 --   1. Auto-Remember External Subtitles (+ delay, debounced & LRU-capped)
 --   2. Series / Season Screenshot Organizer
 --   3. Undo / Redo Accidental Seek
@@ -8,7 +9,7 @@
 --   6. Smart Anime OP/ED Skip (+85s & optional Auto-Skip OP/ED chapters)
 --   7. Auto-Pause on Minimize
 --   8. YouTube SponsorBlock (with ModernX seekbar segments)
---   9. Clip & GIF Exporter (FFmpeg, from A-B Loop -> Pictures\mpv Clips\)
+--   9. Clip & GIF Exporter (FFmpeg, from A-B Loop -> Pictures/mpv Clips/)
 --  10. Scene Bookmarks (save & jump to favorite moments)
 --  11. On-Demand Update Checker & Safe Updater (mpv + mpv-notty releases)
 --  12. Clean On-Screen Movie / Anime Titles
@@ -16,7 +17,7 @@
 --  14. Keyless Online Subtitle Auto-Finder & Interactive Search
 --  15. Built-in Keyboard Shortcuts Cheat Sheet (F1)
 --  16. YouTube / Web Stream Quality Switcher (Alt+Q)
---  17. Optional Discord Rich Presence (OFF by default, pure LuaJIT FFI)
+--  17. Optional Discord Rich Presence (OFF by default, Windows LuaJIT FFI)
 -- =============================================================================
 
 local mp = require("mp")
@@ -37,14 +38,30 @@ end
 -- =============================================================================
 -- Shared Helpers & Persistent Preferences
 -- =============================================================================
-local function win_path(p)
-    return (p or ""):gsub("/", "\\")
+local is_windows = package.config:sub(1, 1) == "\\"
+local path_sep = is_windows and "\\" or "/"
+local curl_exe = is_windows and "curl.exe" or "curl"
+
+local function native_path(p)
+    if is_windows then
+        return (p or ""):gsub("/", "\\")
+    end
+    return (p or ""):gsub("/+", "/")
 end
 
-local userprofile = win_path(os.getenv("USERPROFILE") or os.getenv("HOME") or "")
-local pictures_dir = win_path(utils.join_path(userprofile, "Pictures"))
-local ss_base_dir = win_path(utils.join_path(pictures_dir, "mpv Screenshots"))
-local clips_base_dir = win_path(utils.join_path(pictures_dir, "mpv Clips"))
+local function path_key(p)
+    if is_windows then
+        return (p or ""):lower()
+    end
+    return p or ""
+end
+
+local userprofile = is_windows
+    and native_path(os.getenv("USERPROFILE") or os.getenv("HOME") or "")
+    or (os.getenv("HOME") or "")
+local pictures_dir = native_path(utils.join_path(userprofile, "Pictures"))
+local ss_base_dir = native_path(utils.join_path(pictures_dir, "mpv Screenshots"))
+local clips_base_dir = native_path(utils.join_path(pictures_dir, "mpv Clips"))
 local prefs_path = mp.command_native({ "expand-path", "~~/qol_prefs.json" })
 
 local prefs = {
@@ -118,7 +135,7 @@ local function normalize_path(p)
     if not p or p == "" then return nil end
     if p:match("^[%a%+%-%.]+://") then return p end
     local abs = utils.join_path(mp.get_property("working-directory") or "", p)
-    return abs:gsub("/", "\\")
+    return is_windows and abs:gsub("/", "\\") or abs:gsub("/+", "/")
 end
 
 local generic_folders = {
@@ -166,14 +183,20 @@ local function compute_media_rel_folder()
         return clean_title(title ~= "" and title or filename)
     end
 
-    local abs_path = utils.join_path(mp.get_property("working-directory") or "", path)
+    local abs_path = normalize_path(path) or utils.join_path(mp.get_property("working-directory") or "", path)
     local parts = {}
     for p in abs_path:gsub("\\", "/"):gmatch("[^/]+") do parts[#parts + 1] = p end
 
     local parent = #parts >= 2 and parts[#parts - 1] or nil
     local grandparent = #parts >= 3 and parts[#parts - 2] or nil
-    if parent and parent:match("^%a:$") then parent = nil end
-    if grandparent and grandparent:match("^%a:$") then grandparent = nil end
+    if is_windows then
+        if parent and parent:match("^%a:$") then parent = nil end
+        if grandparent and grandparent:match("^%a:$") then grandparent = nil end
+    else
+        local home_base = userprofile:match("([^/]+)$")
+        if parent and home_base and parent == home_base then parent = nil end
+        if grandparent and home_base and grandparent == home_base then grandparent = nil end
+    end
 
     if parent and is_season_folder(parent) and grandparent and not generic_folders[grandparent:lower()] then
         local s, sn = sanitize(grandparent), sanitize(parent)
@@ -187,14 +210,207 @@ local function compute_media_rel_folder()
 end
 
 local function ensure_dir(dir)
-    dir = win_path(dir)
+    if not dir or dir == "" then return false end
+    dir = native_path(dir)
     if utils.file_info(dir) then return true end
+    local args = is_windows and { "cmd", "/c", "mkdir", dir } or { "mkdir", "-p", dir }
     local res = mp.command_native({
         name = "subprocess", playback_only = false,
         capture_stdout = true, capture_stderr = true,
-        args = { "cmd", "/c", "mkdir", dir },
+        args = args,
     })
     return utils.file_info(dir) ~= nil or (res and res.status == 0)
+end
+
+local function open_folder_in_fm(dir)
+    dir = native_path(dir)
+    ensure_dir(dir)
+    mp.command_native_async({
+        name = "subprocess", playback_only = false, detach = true,
+        args = is_windows and { "explorer.exe", dir } or { "xdg-open", dir },
+    })
+end
+
+local function get_start_dir()
+    local path = mp.get_property("path") or ""
+    if path ~= "" and not path:match("^[%a%+%-%.]+://") then
+        local abs = normalize_path(path)
+        if abs then
+            local dir = utils.split_path(abs)
+            if dir and dir ~= "" then
+                dir = dir:gsub("[\\/]+$", "")
+                if dir == "" and not is_windows then dir = "/" end
+                if utils.file_info(dir) then return dir end
+            end
+        end
+    end
+    local videos = native_path(utils.join_path(userprofile, "Videos"))
+    if utils.file_info(videos) then return videos end
+    if userprofile ~= "" then return userprofile end
+    return is_windows and "" or "/"
+end
+
+-- =============================================================================
+-- 0. Native Linux File Dialogs (kdialog / zenity) & Clipboard (Wayland / X11)
+-- =============================================================================
+if not is_windows then
+    local MEDIA_KDIALOG = "Media Files (*.mkv *.mp4 *.m4v *.webm *.avi *.mov *.wmv *.flv *.ts *.m2ts *.mts *.mpg *.mpeg *.ogv *.3gp *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wav)|All Files (*)"
+    local MEDIA_ZENITY  = "Media Files | *.mkv *.mp4 *.m4v *.webm *.avi *.mov *.wmv *.flv *.ts *.m2ts *.mts *.mpg *.mpeg *.ogv *.3gp *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wav"
+    local SUB_KDIALOG   = "Subtitle Files (*.srt *.ass *.ssa *.vtt *.sub *.sup *.idx)|All Files (*)"
+    local SUB_ZENITY    = "Subtitle Files | *.srt *.ass *.ssa *.vtt *.sub *.sup *.idx"
+    local AUDIO_KDIALOG = "Audio Files (*.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wav *.ac3 *.dts *.mka)|All Files (*)"
+    local AUDIO_ZENITY  = "Audio Files | *.mp3 *.flac *.aac *.m4a *.ogg *.opus *.wav *.ac3 *.dts *.mka"
+
+    local function run_dialog_chain(candidates, on_result)
+        local function try_idx(i)
+            local cmd = candidates[i]
+            if not cmd then
+                toast("warn", "qol-dialog", "No file dialog found — install kdialog or zenity", 4.0)
+                return
+            end
+            mp.command_native_async({
+                name = "subprocess",
+                playback_only = false,
+                capture_stdout = true,
+                capture_stderr = true,
+                args = cmd,
+            }, function(ok, res)
+                if not ok or (res and res.error_string == "init") then
+                    try_idx(i + 1)
+                    return
+                end
+                if not res or res.status ~= 0 then return end
+                local out = (res.stdout or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                if out ~= "" then on_result(out) end
+            end)
+        end
+        try_idx(1)
+    end
+
+    local function zenity_start_arg(dir)
+        return "--filename=" .. ((dir == "/") and "/" or (dir .. "/"))
+    end
+
+    mp.add_key_binding(nil, "open-file", function()
+        local start_dir = get_start_dir()
+        run_dialog_chain({
+            { "kdialog", "--title", "Open Media File", "--getopenfilename", start_dir, MEDIA_KDIALOG },
+            { "zenity", "--file-selection", "--title=Open Media File", zenity_start_arg(start_dir), "--file-filter=" .. MEDIA_ZENITY, "--file-filter=All Files | *" },
+        }, function(path)
+            mp.commandv("loadfile", path, "replace")
+        end)
+    end)
+
+    mp.add_key_binding(nil, "open-folder", function()
+        local start_dir = get_start_dir()
+        run_dialog_chain({
+            { "kdialog", "--title", "Open Media Folder", "--getexistingdirectory", start_dir },
+            { "zenity", "--file-selection", "--directory", "--title=Open Media Folder", zenity_start_arg(start_dir) },
+        }, function(dir)
+            mp.commandv("loadfile", dir, "replace")
+        end)
+    end)
+
+    mp.add_key_binding(nil, "add-to-playlist", function()
+        local start_dir = get_start_dir()
+        run_dialog_chain({
+            { "kdialog", "--title", "Add Files to Playlist", "--getopenfilename", "--multiple", "--separate-output", start_dir, MEDIA_KDIALOG },
+            { "zenity", "--file-selection", "--multiple", "--separator=\n", "--title=Add Files to Playlist", zenity_start_arg(start_dir), "--file-filter=" .. MEDIA_ZENITY, "--file-filter=All Files | *" },
+        }, function(out)
+            local count = 0
+            for line in out:gmatch("[^\r\n]+") do
+                local p = line:gsub("^%s+", ""):gsub("%s+$", "")
+                if p ~= "" then
+                    mp.commandv("loadfile", p, "append-play")
+                    count = count + 1
+                end
+            end
+            if count > 0 then
+                toast("success", "qol-dialog", string.format("Added %d item%s to playlist", count, count == 1 and "" or "s"), 2.4)
+            end
+        end)
+    end)
+
+    mp.add_key_binding(nil, "load-sub", function()
+        if mp.get_property_bool("idle-active", true) then return end
+        local start_dir = get_start_dir()
+        run_dialog_chain({
+            { "kdialog", "--title", "Load Subtitle File", "--getopenfilename", start_dir, SUB_KDIALOG },
+            { "zenity", "--file-selection", "--title=Load Subtitle File", zenity_start_arg(start_dir), "--file-filter=" .. SUB_ZENITY, "--file-filter=All Files | *" },
+        }, function(path)
+            mp.commandv("sub-add", path, "select")
+            local _, fname = utils.split_path(path)
+            toast("success", "qol-sub", "Loaded subtitle: " .. (fname or path), 2.6)
+        end)
+    end)
+
+    mp.add_key_binding(nil, "load-audio", function()
+        if mp.get_property_bool("idle-active", true) then return end
+        local start_dir = get_start_dir()
+        run_dialog_chain({
+            { "kdialog", "--title", "Load Audio Track", "--getopenfilename", start_dir, AUDIO_KDIALOG },
+            { "zenity", "--file-selection", "--title=Load Audio Track", zenity_start_arg(start_dir), "--file-filter=" .. AUDIO_ZENITY, "--file-filter=All Files | *" },
+        }, function(path)
+            mp.commandv("audio-add", path, "select")
+            local _, fname = utils.split_path(path)
+            toast("success", "qol-audio", "Loaded audio track: " .. (fname or path), 2.6)
+        end)
+    end)
+
+    mp.add_key_binding(nil, "open-clipboard", function()
+        local wayland = os.getenv("WAYLAND_DISPLAY")
+        local cmds
+        if wayland and wayland ~= "" then
+            cmds = {
+                { "wl-paste", "--no-newline" },
+                { "xclip", "-o", "-selection", "clipboard" },
+                { "xsel", "-ob" },
+            }
+        else
+            cmds = {
+                { "xclip", "-o", "-selection", "clipboard" },
+                { "xsel", "-ob" },
+                { "wl-paste", "--no-newline" },
+            }
+        end
+
+        local function try_clip(i)
+            local cmd = cmds[i]
+            if not cmd then
+                toast("warn", "qol-clip", "Clipboard tool not found — install wl-clipboard (Wayland) or xclip/xsel (X11)", 4.2)
+                return
+            end
+            mp.command_native_async({
+                name = "subprocess",
+                playback_only = false,
+                capture_stdout = true,
+                capture_stderr = true,
+                args = cmd,
+            }, function(ok, res)
+                if not ok or (res and res.error_string == "init") then
+                    try_clip(i + 1)
+                    return
+                end
+                if not res or res.status ~= 0 then
+                    toast("warn", "qol-clip", "Clipboard is empty", 2.2)
+                    return
+                end
+                local clip = (res.stdout or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                clip = clip:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+                if clip == "" then
+                    toast("warn", "qol-clip", "Clipboard is empty", 2.2)
+                    return
+                end
+                if clip:match("^[%a%+%-%.]+://") or utils.file_info(clip) then
+                    mp.commandv("loadfile", clip, "replace")
+                    toast("info", "qol-clip", "Opening from clipboard...", 2.4)
+                else
+                    toast("warn", "qol-clip", "Clipboard does not contain a valid URL or file path", 2.8)
+                end
+            end)
+        end
+        try_clip(1)
+    end)
 end
 
 -- =============================================================================
@@ -271,7 +487,7 @@ do
             local already_id = nil
             for _, t in ipairs(tracks) do
                 if t.type == "sub" and t.external and t["external-filename"] then
-                    if normalize_path(t["external-filename"]):lower() == saved.sub:lower() then
+                    if path_key(normalize_path(t["external-filename"])) == path_key(saved.sub) then
                         already_id = t.id
                         break
                     end
@@ -321,19 +537,14 @@ do
             rel = ""
         end
         mp.commandv("async", "screenshot", mode or "subtitles")
-        local label = rel ~= "" and ("mpv Screenshots\\" .. rel:gsub("/", "\\")) or "mpv Screenshots"
+        local label = rel ~= "" and ("mpv Screenshots" .. path_sep .. (is_windows and rel:gsub("/", "\\") or rel)) or "mpv Screenshots"
         toast("success", "qol-ss", "Screenshot" .. (mode == "video" and " (no subs)" or "") .. " saved to " .. label, 2.5)
     end
 
     mp.add_key_binding(nil, "screenshot", function() take_screenshot("subtitles") end)
     mp.add_key_binding(nil, "screenshot-video", function() take_screenshot("video") end)
     mp.add_key_binding(nil, "open-screenshots", function()
-        local dir = win_path(ss_base_dir)
-        ensure_dir(dir)
-        mp.command_native_async({
-            name = "subprocess", playback_only = false, detach = true,
-            args = { "explorer.exe", dir },
-        })
+        open_folder_in_fm(ss_base_dir)
     end)
 end
 
@@ -442,6 +653,7 @@ end
 -- 5. Anime4K Fast Shader Presets (+ 4K auto-sync), Debanding & Picture Controls
 -- =============================================================================
 do
+    local shader_sep = is_windows and ";" or ":"
     local shader_presets = {
         crisp = {
             label = "Anime4K: Mode A (Fast — Crisp)",
@@ -452,7 +664,7 @@ do
                 "~~/shaders/Anime4K_AutoDownscalePre_x2.glsl",
                 "~~/shaders/Anime4K_AutoDownscalePre_x4.glsl",
                 "~~/shaders/Anime4K_Upscale_CNN_x2_S.glsl",
-            }, ";"),
+            }, shader_sep),
         },
         soft = {
             label = "Anime4K: Mode B (Fast — Soft)",
@@ -463,7 +675,7 @@ do
                 "~~/shaders/Anime4K_AutoDownscalePre_x2.glsl",
                 "~~/shaders/Anime4K_AutoDownscalePre_x4.glsl",
                 "~~/shaders/Anime4K_Upscale_CNN_x2_S.glsl",
-            }, ";"),
+            }, shader_sep),
         },
     }
 
@@ -674,7 +886,7 @@ do
             playback_only = true,
             capture_stdout = true,
             capture_stderr = true,
-            args = { "curl.exe", "-sL", "--max-time", "8", url },
+            args = { curl_exe, "-sL", "--max-time", "8", url },
         }, function(ok, res)
             if not ok or not res or res.status ~= 0 or vid ~= active_vid then return end
             local parsed = utils.parse_json(res.stdout or "")
@@ -789,10 +1001,13 @@ do
             args = args,
         }, function(ok, res)
             if ok and res and res.status == 0 then
-                local label = rel ~= "" and ("mpv Clips\\" .. rel:gsub("/", "\\")) or "mpv Clips"
+                local label = rel ~= "" and ("mpv Clips" .. path_sep .. (is_windows and rel:gsub("/", "\\") or rel)) or "mpv Clips"
                 toast("success", "qol-clip", kind:upper() .. " clip saved to " .. label, 3.5)
             elseif not ok or (res and res.error_string == "init") then
-                toast("warn", "qol-clip", "FFmpeg not found — install via: winget install Gyan.FFmpeg", 4.5)
+                local hint = is_windows
+                    and "FFmpeg not found — install via: winget install Gyan.FFmpeg"
+                    or "FFmpeg not found — install ffmpeg via your package manager"
+                toast("warn", "qol-clip", hint, 4.5)
             else
                 toast("error", "qol-clip", "Clip export failed (make sure FFmpeg is in PATH)", 3.5)
             end
@@ -822,12 +1037,7 @@ do
     mp.add_key_binding(nil, "export-mp4", function() export_clip("mp4") end)
     mp.add_key_binding(nil, "export-gif", function() export_clip("gif") end)
     mp.add_key_binding(nil, "open-clips", function()
-        local dir = win_path(clips_base_dir)
-        ensure_dir(dir)
-        mp.command_native_async({
-            name = "subprocess", playback_only = false, detach = true,
-            args = { "explorer.exe", dir },
-        })
+        open_folder_in_fm(clips_base_dir)
     end)
 end
 
@@ -915,6 +1125,43 @@ do
     mp.add_key_binding(nil, "check-updates", function()
         if checking_update then return end
         checking_update = true
+
+        if not is_windows then
+            toast("info", "qol-update", "Checking for mpv-notty updates...", 5.0)
+            mp.command_native_async({
+                name = "subprocess",
+                playback_only = false,
+                capture_stdout = true,
+                capture_stderr = true,
+                args = {
+                    curl_exe, "-sL", "--max-time", "10",
+                    "-H", "User-Agent: mpv-notty-linux",
+                    "https://api.github.com/repos/" .. NOTTY_REPO .. "/releases/latest",
+                },
+            }, function(success, res)
+                checking_update = false
+                if not success or not res or res.status ~= 0 or not res.stdout or res.stdout == "" then
+                    toast("warn", "qol-update", "Could not check for updates (offline?)", 3.5)
+                    return
+                end
+                local data = utils.parse_json(res.stdout)
+                if type(data) ~= "table" or not data.tag_name then
+                    toast("warn", "qol-update", "Unexpected GitHub API response", 3.5)
+                    return
+                end
+                local remote_tag = tostring(data.tag_name)
+                local local_mpv = (mp.get_property("mpv-version") or "mpv"):gsub("^mpv%s+", "")
+                if is_newer_semver(remote_tag, NOTTY_VERSION) then
+                    toast("warn", "qol-update",
+                        "mpv-notty " .. remote_tag .. " available (local v" .. NOTTY_VERSION .. ", mpv " .. local_mpv .. ")", 5.5)
+                else
+                    toast("success", "qol-update",
+                        "Up to date! (mpv " .. local_mpv .. " • mpv-notty v" .. NOTTY_VERSION .. ")", 4.0)
+                end
+            end)
+            return
+        end
+
         toast("info", "qol-update", "Checking for mpv & mpv-notty updates...", 5.0)
 
         local done = 0
@@ -957,7 +1204,7 @@ do
             capture_stdout = true,
             capture_stderr = true,
             args = {
-                "curl.exe", "-sL", "--max-time", "10",
+                curl_exe, "-sL", "--max-time", "10",
                 "-H", "User-Agent: mpv-notty-updater",
                 "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest",
             },
@@ -998,7 +1245,7 @@ do
             capture_stdout = true,
             capture_stderr = true,
             args = {
-                "curl.exe", "-sL", "--max-time", "10",
+                curl_exe, "-sL", "--max-time", "10",
                 "-H", "User-Agent: mpv-notty-updater",
                 "https://api.github.com/repos/" .. NOTTY_REPO .. "/releases/latest",
             },
@@ -1016,9 +1263,13 @@ do
     end)
 
     mp.add_key_binding(nil, "run-updater", function()
-        local portable_path = win_path(mp.command_native({ "expand-path", "~~/../installer/update-mpv.ps1" }))
-        local localappdata = win_path(os.getenv("LOCALAPPDATA") or "")
-        local installed_path = win_path(utils.join_path(localappdata, "Programs\\mpv\\installer\\update-mpv.ps1"))
+        if not is_windows then
+            toast("info", "qol-update", "Update mpv via your package manager (pacman/apt/dnf) & re-run installer/install.sh for mpv-notty", 5.0)
+            return
+        end
+        local portable_path = native_path(mp.command_native({ "expand-path", "~~/../installer/update-mpv.ps1" }))
+        local localappdata = native_path(os.getenv("LOCALAPPDATA") or "")
+        local installed_path = native_path(utils.join_path(localappdata, "Programs\\mpv\\installer\\update-mpv.ps1"))
         local script_path = utils.file_info(portable_path) and portable_path or installed_path
         if not utils.file_info(script_path) then
             toast("error", "qol-update", "Updater script not found", 3.0)
@@ -1128,24 +1379,16 @@ do
         mpeg = true, ogv = true, rmvb = true, vob = true, ["3gp"] = true,
     }
 
-    local function get_start_dir()
-        local path = mp.get_property("path") or ""
-        if path ~= "" and not path:match("^[%a%+%-%.]+://") then
-            local abs = normalize_path(path)
-            if abs then
-                local dir = utils.split_path(abs)
-                if dir and dir ~= "" then return dir:gsub("[\\/]+$", "") end
-            end
-        end
-        local videos = utils.join_path(userprofile, "Videos")
-        if utils.file_info(videos) then return videos end
-        return userprofile
-    end
-
     local function parent_dir(dir)
         local clean = dir:gsub("[\\/]+$", "")
-        local p = clean:match("^(.*)[\\/][^\\/]+$")
-        if p and p:match("^%a:$") then p = p .. "\\" end
+        if clean == "" then return nil end
+        if is_windows then
+            local p = clean:match("^(.*)[\\/][^\\/]+$")
+            if p and p:match("^%a:$") then p = p .. "\\" end
+            return p
+        end
+        local p = clean:match("^(.*)/[^/]+$")
+        if p == "" then return "/" end
         return p
     end
 
@@ -1167,7 +1410,7 @@ do
 
         for _, d in ipairs(dirs) do
             if d:sub(1, 1) ~= "." then
-                entries[#entries + 1] = { kind = "dir", path = utils.join_path(dir, d) }
+                entries[#entries + 1] = { kind = "dir", path = native_path(utils.join_path(dir, d)) }
                 labels[#labels + 1] = "📁  " .. d .. "/"
             end
         end
@@ -1175,8 +1418,8 @@ do
         for _, f in ipairs(files) do
             local ext = (f:match("%.([^%.]+)$") or ""):lower()
             if video_exts[ext] then
-                local full = utils.join_path(dir, f):gsub("/", "\\")
-                local is_cur = (full:lower() == cur_path:lower())
+                local full = native_path(utils.join_path(dir, f))
+                local is_cur = (path_key(full) == path_key(cur_path))
                 local pretty = format_pretty_title(f) or f
                 entries[#entries + 1] = { kind = "file", path = full }
                 labels[#labels + 1] = (is_cur and "▶  " or "🎬  ") .. pretty .. "   [" .. ext:upper() .. "]"
@@ -1188,7 +1431,7 @@ do
             return
         end
 
-        local short_dir = dir:match("([^\\/]+)$") or dir
+        local short_dir = (dir == "/") and "/" or (dir:match("([^\\/]+)$") or dir)
         mp_input.select({
             prompt = "Folder: " .. short_dir .. "  ",
             items = labels,
@@ -1213,8 +1456,8 @@ end
 -- 14. Keyless Online Subtitle Auto-Finder & Interactive Search (sub_helper.py)
 -- =============================================================================
 do
-    local helper_path = win_path(mp.command_native({ "expand-path", "~~/tools/sub_helper.py" }))
-    local python_exe = "python"
+    local helper_path = native_path(mp.command_native({ "expand-path", "~~/tools/sub_helper.py" }))
+    local python_exe = is_windows and "python" or "python3"
     local searching = false
     local auto_checked_paths = {}
     local auto_checked_count = 0
@@ -1242,7 +1485,10 @@ do
             args = cmd,
         }, function(ok, res)
             if not ok or (res and res.error_string == "init") then
-                callback(nil, "Python 3 not found in PATH — install Python for online subtitles")
+                local hint = is_windows
+                    and "Python 3 not found in PATH — install Python for online subtitles"
+                    or "Python 3 not found — install python3 via your package manager"
+                callback(nil, hint)
                 return
             end
             if not res or not res.stdout or res.stdout == "" then
@@ -1399,8 +1645,8 @@ do
         for _, f in ipairs(files) do
             local ext = (f:match("%.([^%.]+)$") or ""):lower()
             if local_sub_exts[ext] then
-                local full = win_path(utils.join_path(dir_path, f))
-                local key = full:lower()
+                local full = native_path(utils.join_path(dir_path, f))
+                local key = path_key(full)
                 if not seen[key] then
                     seen[key] = true
                     local info = utils.file_info(full)
@@ -1411,23 +1657,26 @@ do
     end
 
     -- Offline local torrent-subtitle loader (runs BEFORE any online lookup):
-    --   1. Always checks per-episode subfolder: <dir>\Subs\<video_stem>\ (TV/anime packs)
+    --   1. Always checks per-episode subfolder: <dir>/Subs/<video_stem>/ (TV/anime packs)
     --   2. Only when folder has 1 real video (dedicated movie torrent folder):
-    --      checks <dir>\Subs\, <dir>\Subtitles\, <dir>\Sub\, and loose subs in <dir>\
-    --   Never cross-matches unrelated movies in a shared Videos\ or Downloads\ folder.
+    --      checks <dir>/Subs/, <dir>/Subtitles/, <dir>/Sub/, and loose subs in <dir>/
+    --   Never cross-matches unrelated movies in a shared Videos/ or Downloads/ folder.
     local function try_load_local_torrent_subs(vid)
         local dir, fname = utils.split_path(vid)
         if not dir or dir == "" or not fname or fname == "" then return false end
         dir = dir:gsub("[\\/]+$", "")
+        if dir == "" and not is_windows then dir = "/" end
         local stem = fname:gsub("%.[^%.]+$", "")
 
         local candidates = {}
         local seen = {}
 
-        -- 1. Check per-episode subfolder: Subs\<stem>, Subtitles\<stem>, Sub\<stem>
-        local sub_dir_names = { "Subs", "Subtitles", "Sub" }
+        -- 1. Check per-episode subfolder: Subs/<stem>, Subtitles/<stem>, Sub/<stem>
+        local sub_dir_names = is_windows
+            and { "Subs", "Subtitles", "Sub" }
+            or { "Subs", "subs", "Subtitles", "subtitles", "Sub", "sub" }
         for _, sub_root in ipairs(sub_dir_names) do
-            local ep_dir = win_path(utils.join_path(utils.join_path(dir, sub_root), stem))
+            local ep_dir = native_path(utils.join_path(utils.join_path(dir, sub_root), stem))
             if utils.file_info(ep_dir) then
                 collect_subs_in_dir(ep_dir, candidates, seen)
             end
@@ -1446,10 +1695,10 @@ do
             end
         end
 
-        -- Only scan shared Subs\ or loose folder subs if this is a single-movie folder
+        -- Only scan shared Subs/ or loose folder subs if this is a single-movie folder
         if video_count == 1 then
             for _, sub_root in ipairs(sub_dir_names) do
-                local sdir = win_path(utils.join_path(dir, sub_root))
+                local sdir = native_path(utils.join_path(dir, sub_root))
                 if utils.file_info(sdir) then
                     collect_subs_in_dir(sdir, candidates, seen)
                 end
@@ -1534,7 +1783,9 @@ do
     local shortcuts = {
         "Space              Play / Pause",
         "f / Double-Click   Toggle Fullscreen",
-        "Right-Click        Native Windows 11 Menu",
+        is_windows
+            and "Right-Click        Native Windows 11 Menu"
+            or  "Right-Click        ModernX Menu (☰)",
         "Ctrl+O             Open Video File",
         "Ctrl+V             Open YouTube / Web URL from Clipboard",
         "Alt+Q              Switch YouTube / Web Stream Quality",
@@ -1742,7 +1993,10 @@ do
             fetching = false
             mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-qual")
             if not ok or (res and res.error_string == "init") then
-                toast("warn", "qol-qual", "yt-dlp not found — install via: winget install yt-dlp.yt-dlp", 4.5)
+                local hint = is_windows
+                    and "yt-dlp not found — install via: winget install yt-dlp.yt-dlp"
+                    or "yt-dlp not found — install yt-dlp via your package manager"
+                toast("warn", "qol-qual", hint, 4.5)
                 return
             end
             if not res or res.status ~= 0 or not res.stdout or res.stdout == "" then

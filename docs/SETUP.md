@@ -1,10 +1,38 @@
 # Setup & Customization Guide
 
-This guide covers installation modes, optional tools, language configuration, hardware tuning, themes, and troubleshooting for **mpv-notty**.
+This guide covers installation modes, Linux & Windows requirements, optional tools, language configuration, hardware tuning, themes, and troubleshooting for **mpv-notty**.
 
 ---
 
 ## 1. Installing mpv-notty
+
+### Linux (Wayland & X11)
+
+Make sure `mpv`, `curl`, and `python3` are installed, then run:
+
+```bash
+git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
+cd mpv-notty
+./installer/install.sh
+```
+
+- Installs cleanly into `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges.
+- Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (and backs up before re-installs while keeping watch history & bookmarks intact).
+- Supports non-interactive flags:
+  ```bash
+  ./installer/install.sh --yes --mode full --gpu laptop --theme coral
+  ```
+  - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
+  - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
+  - `--theme coral|amber|cyan|silver`
+
+#### Linux vs. Windows Differences
+- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`.
+- **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
+- **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, `/tmp/mpv-single.sock`, and auto-detected system sans-serif fonts.
+- **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and re-run `./installer/install.sh` to update `mpv-notty`.
+
+### Windows 10/11
 
 Open **PowerShell** (no Administrator privileges required) and run:
 
@@ -38,6 +66,22 @@ powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 
 Everything core works out of the box. Install any of these optional tools if you want their extra features:
 
+### Linux
+
+```bash
+# Arch / CachyOS
+sudo pacman -S mpv python curl ffmpeg yt-dlp wl-clipboard kdialog xdg-utils
+# (On X11, replace wl-clipboard with xclip or xsel; on GTK desktops, zenity works instead of kdialog)
+
+# Debian / Ubuntu
+sudo apt install mpv python3 curl ffmpeg yt-dlp wl-clipboard zenity xdg-utils
+
+# Fedora
+sudo dnf install mpv python3 curl ffmpeg yt-dlp wl-clipboard zenity xdg-utils
+```
+
+### Windows
+
 ```powershell
 # Online keyless subtitle auto-finder & Ctrl+Shift+S search
 winget install Python.Python.3.12
@@ -55,7 +99,7 @@ After installing any of these, restart mpv (or open a fresh terminal/login if `P
 
 ## 3. Changing Audio & Subtitle Languages
 
-Open `%APPDATA%\mpv\mpv.conf` (or `portable_config\mpv.conf`) and edit:
+Open `%APPDATA%\mpv\mpv.conf` *(Windows)*, `portable_config\mpv.conf` *(Portable)*, or `~/.config/mpv/mpv.conf` *(Linux)* and edit:
 
 ```ini
 alang=jpn,jp,eng,en
@@ -75,14 +119,14 @@ Embedded MKV track selection, local torrent `Subs/` / `Subtitles/` folder auto-l
 
 ### Laptop / Integrated GPU *(Default)*
 Pre-tuned for Intel Iris Xe / UHD and AMD Radeon integrated graphics:
-- `vo=gpu-next` + `gpu-api=d3d11` + `hwdec=auto-safe`
+- `vo=gpu-next` + `gpu-api=d3d11` *(Windows)* / `gpu-api=vulkan` *(Linux)* + `hwdec=auto-safe`
 - `[4K-Safe]` auto-profile automatically disables Anime4K & debanding on 1440p/4K videos so fans stay quiet and frame drops stay at `0`.
 
 ### Dedicated GPU (GTX / RTX / RX)
-Select **Option 2** during install, or uncomment `profile=high-quality` near the top of `mpv.conf`.
+Select **Option 2** during install (or pass `--gpu dedicated` / `-GpuProfile Dedicated`), or uncomment `profile=high-quality` near the top of `mpv.conf`.
 
 ### True HDR / OLED Monitors
-If Windows HDR is enabled on an HDR display, uncomment this line in `mpv.conf`:
+If HDR is enabled on your Windows display or Wayland compositor, uncomment this line in `mpv.conf`:
 ```ini
 target-colorspace-hint=yes
 ```
@@ -100,7 +144,12 @@ target-colorspace-hint=yes
 - **Check for updates:** Inside mpv, click **System → Check for Updates** — checks both `shinchiro` mpv builds and `mpv-notty` GitHub releases in parallel without interrupting playback.
 - **Update safely:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
 - **Optional Discord Rich Presence:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
-- **Uninstall cleanly** *(works even if you deleted the cloned repo)*:
+- **Uninstall cleanly on Linux** *(works even if you deleted the cloned repo)*:
+  ```bash
+  ~/.config/mpv/installer/uninstall.sh
+  ```
+  Automatically offers to restore your pre-notty config backup if one exists, otherwise asks before deleting `~/.config/mpv`.
+- **Uninstall cleanly on Windows** *(works even if you deleted the cloned repo)*:
   ```powershell
   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
   ```
@@ -114,4 +163,5 @@ target-colorspace-hint=yes
 - **Clip/GIF export says "FFmpeg not found":** Install FFmpeg (`winget install Gyan.FFmpeg`) and restart mpv.
 - **YouTube link (`Ctrl+V`) fails to play:** Update `yt-dlp` (`yt-dlp -U` or `winget upgrade yt-dlp.yt-dlp`).
 - **Two right-click menus appear on mpv 0.41/0.42+:** Make sure `script-opts/select.conf` contains `populate_menu_data=no` (included by default in `mpv-notty`).
-- **Check playback performance / hardware decoding:** Press `Shift+I` (`System → Stats Overlay`) and verify `hwdec: d3d11va` and `Dropped: 0`.
+- **Check playback performance / hardware decoding:** Press `Shift+I` (`System → Stats Overlay`) and verify `hwdec: d3d11va` *(Windows)* or `hwdec: vaapi` / `nvdec` *(Linux)* and `Dropped: 0`.
+- **Linux `Ctrl+O` or `Ctrl+V` reports missing tool:** Install `kdialog` or `zenity` for native file dialogs, and `wl-clipboard` *(Wayland)* or `xclip`/`xsel` *(X11)* for clipboard URLs.

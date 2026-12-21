@@ -1,7 +1,7 @@
 # Third-Party Notices
 
 `mpv-notty` does not redistribute compiled binaries in this repository.
-During installation, `installer/install.ps1` downloads the following open-source projects directly from their official repositories. All rights remain with their respective authors:
+During installation, `installer/install.ps1` (Windows) and `installer/install.sh` (Linux) download the following open-source projects directly from their official repositories. All rights remain with their respective authors:
 
 - **mpv** — https://github.com/mpv-player/mpv (GPLv2+ / LGPLv2.1+)
   - Includes `autoload.lua` from `mpv/TOOLS/lua/autoload.lua`.
