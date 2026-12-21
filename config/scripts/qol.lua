@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "1.1.0"
+local NOTTY_VERSION = "1.2.0"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then

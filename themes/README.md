@@ -1,11 +1,16 @@
 # Accent Themes for mpv-notty
 
 **Nocturne Coral** is active by default in `config/script-opts/modernx.conf`.
-To switch the player's accent style, replace the `# Palette` block in `script-opts/modernx.conf` with any of the palettes below.
+
+- **Linux (at install time):** Pick a theme interactively in `./installer/install.sh`, or pass `--theme coral|amber|cyan|silver` directly (for example: `./installer/install.sh --yes --theme cyan`).
+- **Switch anytime (Linux & Windows):** Replace the `# Palette` block in your installed `modernx.conf` with any of the palettes below:
+  - **Linux:** `~/.config/mpv/script-opts/modernx.conf` *(or `${XDG_CONFIG_HOME}/mpv/script-opts/modernx.conf`)*
+  - **Windows (Standard / DefaultPlayer):** `%APPDATA%\mpv\script-opts\modernx.conf`
+  - **Windows (Portable):** `<portable-folder>\portable_config\script-opts\modernx.conf`
 
 ---
 
-## 1. Nocturne Coral *(Default)*
+## 1. Nocturne Coral *(Default — `--theme coral`)*
 Warm cinema vermilion on matte obsidian surfaces.
 ```ini
 seekbarfg_color=#E85D4A
@@ -18,7 +23,7 @@ window_controls_minmax_hover=#F29E8E
 toast_info_color=#E85D4A
 ```
 
-## 2. Studio Amber
+## 2. Studio Amber *(`--theme amber`)*
 Warm golden-amber accent for dark-room movie watching.
 ```ini
 seekbarfg_color=#F0A538
@@ -31,7 +36,7 @@ window_controls_minmax_hover=#F5BE62
 toast_info_color=#F0A538
 ```
 
-## 3. Slate Cyan
+## 3. Slate Cyan *(`--theme cyan`)*
 Cool minimalist teal-cyan on deep charcoal.
 ```ini
 seekbarfg_color=#38BDF8
@@ -44,7 +49,7 @@ window_controls_minmax_hover=#7DD3FC
 toast_info_color=#38BDF8
 ```
 
-## 4. Monochrome Silver
+## 4. Monochrome Silver *(`--theme silver`)*
 Ultra-clean distraction-free cinema greyscale.
 ```ini
 seekbarfg_color=#E5E5EA

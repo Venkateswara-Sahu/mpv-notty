@@ -1,36 +1,10 @@
 # Setup & Customization Guide
 
-This guide covers installation modes, Linux & Windows requirements, optional tools, language configuration, hardware tuning, themes, and troubleshooting for **mpv-notty**.
+This guide covers installation modes, Windows & Linux requirements, optional tools, language configuration, hardware tuning, themes, and troubleshooting for **mpv-notty**.
 
 ---
 
 ## 1. Installing mpv-notty
-
-### Linux (Wayland & X11)
-
-Make sure `mpv`, `curl`, and `python3` are installed, then run:
-
-```bash
-git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
-cd mpv-notty
-./installer/install.sh
-```
-
-- Installs cleanly into `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges.
-- Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (and backs up before re-installs while keeping watch history & bookmarks intact).
-- Supports non-interactive flags:
-  ```bash
-  ./installer/install.sh --yes --mode full --gpu laptop --theme coral
-  ```
-  - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
-  - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
-  - `--theme coral|amber|cyan|silver`
-
-#### Linux vs. Windows Differences
-- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`.
-- **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
-- **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, `/tmp/mpv-single.sock`, and auto-detected system sans-serif fonts.
-- **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and re-run `./installer/install.sh` to update `mpv-notty`.
 
 ### Windows 10/11
 
@@ -42,7 +16,7 @@ cd mpv-notty
 powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 ```
 
-### Install Modes
+#### Windows Install Modes
 
 1. **Portable (`-Mode Portable`)**
    - Extracts mpv and all configs into a single folder (`.\mpv-notty-portable` by default).
@@ -60,11 +34,50 @@ powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 > powershell -ExecutionPolicy Bypass -File .\installer\install.ps1 -Mode Portable -GpuProfile Laptop -CpuArch standard
 > ```
 
+### Linux (Wayland & X11)
+
+Make sure `mpv`, `curl`, and `python3` are installed, then run:
+
+```bash
+git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
+cd mpv-notty
+./installer/install.sh
+```
+
+- Installs cleanly into `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges.
+- Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (and creates a backup before re-installs while keeping watch history, bookmarks, and preferences intact).
+- Supports non-interactive flags:
+  ```bash
+  ./installer/install.sh --yes --mode full --gpu laptop --theme coral
+  ```
+  - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
+  - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
+  - `--theme coral|amber|cyan|silver`
+
+#### Linux vs. Windows Differences
+- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`.
+- **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
+- **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, `/tmp/mpv-single.sock`, and auto-detected system sans-serif fonts (`Inter`, `Noto Sans`, `DejaVu Sans`, or `Liberation Sans`).
+- **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and re-run `./installer/install.sh` to update `mpv-notty`.
+
 ---
 
 ## 2. Optional Companion Tools
 
 Everything core works out of the box. Install any of these optional tools if you want their extra features:
+
+### Windows
+
+```powershell
+# Online keyless subtitle auto-finder & Ctrl+Shift+S search
+winget install Python.Python.3.12
+
+# MP4 & GIF clip exporter (Capture -> Export MP4 / GIF)
+winget install Gyan.FFmpeg
+
+# Ad-free YouTube & web video playback via Ctrl+V
+winget install yt-dlp.yt-dlp
+```
 
 ### Linux
 
@@ -78,19 +91,6 @@ sudo apt install mpv python3 curl ffmpeg yt-dlp wl-clipboard zenity xdg-utils
 
 # Fedora
 sudo dnf install mpv python3 curl ffmpeg yt-dlp wl-clipboard zenity xdg-utils
-```
-
-### Windows
-
-```powershell
-# Online keyless subtitle auto-finder & Ctrl+Shift+S search
-winget install Python.Python.3.12
-
-# MP4 & GIF clip exporter (Capture -> Export MP4 / GIF)
-winget install Gyan.FFmpeg
-
-# Ad-free YouTube & web video playback via Ctrl+V
-winget install yt-dlp.yt-dlp
 ```
 
 After installing any of these, restart mpv (or open a fresh terminal/login if `PATH` hasn't refreshed yet).
@@ -135,33 +135,45 @@ target-colorspace-hint=yes
 
 ## 5. Switching Accent Themes
 
-**Nocturne Coral** is active by default. To switch to **Studio Amber**, **Slate Cyan**, or **Monochrome Silver**, copy the 8 color lines from [themes/README.md](../themes/README.md) into `script-opts/modernx.conf`.
+**Nocturne Coral** is active by default.
+- **Linux (at install time):** Pass `--theme coral|amber|cyan|silver` to `./installer/install.sh` (or pick interactively).
+- **Switch anytime (Linux & Windows):** Copy the 8 color lines for **Studio Amber**, **Slate Cyan**, or **Monochrome Silver** from [themes/README.md](../themes/README.md) into:
+  - **Linux:** `~/.config/mpv/script-opts/modernx.conf`
+  - **Windows:** `%APPDATA%\mpv\script-opts\modernx.conf` *(or `portable_config\script-opts\modernx.conf`)*
 
 ---
 
 ## 6. Updating & Uninstalling
 
-- **Check for updates:** Inside mpv, click **System → Check for Updates** — checks both `shinchiro` mpv builds and `mpv-notty` GitHub releases in parallel without interrupting playback.
-- **Update safely:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
-- **Optional Discord Rich Presence:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
-- **Uninstall cleanly on Linux** *(works even if you deleted the cloned repo)*:
-  ```bash
-  ~/.config/mpv/installer/uninstall.sh
-  ```
-  Automatically offers to restore your pre-notty config backup if one exists, otherwise asks before deleting `~/.config/mpv`.
-- **Uninstall cleanly on Windows** *(works even if you deleted the cloned repo)*:
+### Checking & Updating
+- **Check for updates:** Inside mpv, click **System → Check for Updates** — checks `mpv-notty` GitHub releases *(and `shinchiro` mpv builds in parallel on Windows)* without interrupting playback.
+- **Update safely on Windows:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
+- **Update safely on Linux:** Update `mpv` through your distro package manager (`pacman`, `apt`, `dnf`), then pull the latest repo and re-run `./installer/install.sh` (automatically backs up your previous config and preserves watch history, bookmarks, and preferences).
+- **Optional Discord Rich Presence *(Windows only)*:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
+
+### Uninstalling
+- **Windows** *(works even if you deleted the cloned repo)*:
   ```powershell
   powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
   ```
-  Removes binaries, Start Menu shortcut, `PATH` entry, and `HKCU` file associations—and automatically offers to restore your previous `%APPDATA%\mpv` config if one was backed up during install (otherwise asks before deleting `%APPDATA%\mpv`).
+  Removes binaries, Start Menu shortcut, `PATH` entry, and `HKCU` file associations — and automatically offers to restore your previous `%APPDATA%\mpv` config if one was backed up during install (otherwise asks before deleting `%APPDATA%\mpv`).
+- **Linux** *(works even if you deleted the cloned repo)*:
+  ```bash
+  ~/.config/mpv/installer/uninstall.sh
+  ```
+  Automatically offers to restore your pre-notty config backup if one exists, otherwise asks before deleting `~/.config/mpv`. *(Supports `-y` / `--restore` / `--no-restore` flags.)*
 
 ---
 
 ## 7. Troubleshooting
 
-- **Online subtitle search says "Python 3 not found":** Install Python 3 (`winget install Python.Python.3.12`) and make sure "Add Python to PATH" is enabled.
-- **Clip/GIF export says "FFmpeg not found":** Install FFmpeg (`winget install Gyan.FFmpeg`) and restart mpv.
-- **YouTube link (`Ctrl+V`) fails to play:** Update `yt-dlp` (`yt-dlp -U` or `winget upgrade yt-dlp.yt-dlp`).
-- **Two right-click menus appear on mpv 0.41/0.42+:** Make sure `script-opts/select.conf` contains `populate_menu_data=no` (included by default in `mpv-notty`).
-- **Check playback performance / hardware decoding:** Press `Shift+I` (`System → Stats Overlay`) and verify `hwdec: d3d11va` *(Windows)* or `hwdec: vaapi` / `nvdec` *(Linux)* and `Dropped: 0`.
-- **Linux `Ctrl+O` or `Ctrl+V` reports missing tool:** Install `kdialog` or `zenity` for native file dialogs, and `wl-clipboard` *(Wayland)* or `xclip`/`xsel` *(X11)* for clipboard URLs.
+- **Online subtitle search says "Python 3 not found":**
+  - **Windows:** Install Python 3 (`winget install Python.Python.3.12`) and make sure *"Add Python to PATH"* is enabled.
+  - **Linux:** Install Python 3 via your package manager (`sudo pacman -S python`, `sudo apt install python3`, or `sudo dnf install python3`).
+- **Clip/GIF export says "FFmpeg not found":**
+  - **Windows:** `winget install Gyan.FFmpeg` and restart mpv.
+  - **Linux:** `sudo pacman -S ffmpeg`, `sudo apt install ffmpeg`, or `sudo dnf install ffmpeg`.
+- **YouTube link (`Ctrl+V`) fails to play:** Update `yt-dlp` (`winget upgrade yt-dlp.yt-dlp` on Windows, or your distro package manager / `yt-dlp -U` on Linux).
+- **Two right-click menus appear on mpv 0.41/0.42+ *(Windows)*:** Make sure `script-opts/select.conf` contains `populate_menu_data=no` (included by default in `mpv-notty`).
+- **Check playback performance / hardware decoding:** Press `Shift+I` (`System → Stats Overlay`) and verify `hwdec: d3d11va` *(Windows)* or `hwdec: vaapi` / `nvdec` / `vulkan` *(Linux)* and `Dropped: 0`.
+- **Linux `Ctrl+O`, `Ctrl+V`, or "Open Screenshots/Clips Folder" reports a missing tool:** Install `kdialog` or `zenity` for native file dialogs, `wl-clipboard` *(Wayland)* or `xclip`/`xsel` *(X11)* for clipboard URLs, and `xdg-utils` (`xdg-open`) for opening folders.

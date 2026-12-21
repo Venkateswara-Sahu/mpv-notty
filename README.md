@@ -1,7 +1,7 @@
 # mpv-notty
 
 [![Release](https://img.shields.io/github/v/release/Venkateswara-Sahu/mpv-notty?style=flat-square&color=E85D4A)](https://github.com/Venkateswara-Sahu/mpv-notty/releases/latest)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux%20(Wayland%20%2F%20X11)-1f6feb?style=flat-square)](docs/SETUP.md)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux-1f6feb?style=flat-square)](docs/SETUP.md)
 [![Zero Binaries](https://img.shields.io/badge/Zero%20Binaries-Source%20Only-2ea043?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/github/license/Venkateswara-Sahu/mpv-notty?style=flat-square)](LICENSE)
 
@@ -9,7 +9,7 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **Zero binaries in git.** The installers fetch official upstream releases (`ModernX`, `thumbfast`, `autoload`, `Anime4K Fast`, plus `shinchiro` mpv & `mpv-menu-plugin` on Windows) and keep your repository 100% source-only.
+> **v1.2.0 — Cross-Platform Release:** First-class **Linux (Wayland & X11)** support alongside **Windows 10/11**, with **zero binaries in git**. Both installers fetch official upstream releases (`ModernX`, `thumbfast`, `autoload`, `Anime4K Fast`, plus `shinchiro` mpv & `mpv-menu-plugin` on Windows) and keep this repository 100% source-only.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI with Nocturne Coral theme" width="880" />
@@ -26,11 +26,11 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 ### UI & Menus
 - **Nocturne Coral Theme:** Matte obsidian panels, Cinema Coral (`#E85D4A`) seekbar & vertical volume bar, hover thumbnails, **72 language flags**, and animated toasts. *(3 extra palettes in [themes/README.md](themes/README.md).)*
-- **Dual Menus & Cross-Platform Dialogs:** Arrow-key navigable ModernX **`☰` menu** that never hijacks volume — paired with a native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`) on Windows, and right-click ModernX **`☰` menu** + native **`kdialog`/`zenity`** file pickers & **Wayland/X11 clipboard** (`wl-paste`/`xclip`/`xsel`) on Linux.
+- **Dual Menus & Cross-Platform Dialogs:** Arrow-key navigable ModernX **`☰` menu** that never hijacks volume — paired with a native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`) on Windows, and right-click ModernX **`☰` menu** + native **`kdialog` / `zenity`** file pickers & **Wayland / X11 clipboard** (`wl-paste` / `xclip` / `xsel`) on Linux.
 - **Clean On-Screen Titles:** Strips scene/torrent tags automatically (both on-screen and in watch history).
 
 ### Subtitles
-- **Smart Offline `Subs/` Detection:** Auto-loads subtitles from movie torrent `Subs/` folders, TV pack `Subs/<episode>/` subfolders, and single-movie folders (ranked by your `slang`, non-SDH first) without ever cross-matching different movies in shared folders (`Videos\`, `Downloads\`).
+- **Smart Offline `Subs/` Detection:** Auto-loads subtitles from movie torrent `Subs/` folders, TV pack `Subs/<episode>/` subfolders, and single-movie folders (ranked by your `slang`, non-SDH first) without ever cross-matching different movies in shared `Videos` or `Downloads` folders.
 - **Keyless Online Search (`Ctrl+Shift+S`):** Exact 64-bit file-hash + title search across **35+ languages** (no API key or account). Optional auto-finder is **OFF by default** (zero unprompted network calls on local files).
 - **Persistent Memory & Reset:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` to shift, `Shift+Z` to reset to `0.0s`).
 
@@ -43,33 +43,11 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 - **Zero-Flicker Single Instance (Windows):** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) compiled locally via Windows' built-in `csc.exe`.
 - **Captures & Clips:** Series/season screenshot organizer (`s`) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`).
 - **Optional Discord Rich Presence (Windows):** Pure LuaJIT Windows IPC (**OFF by default**, zero background binaries or overhead).
-- **Safe Release Updater:** Checks `mpv-notty` releases *(and `shinchiro` mpv builds on Windows)* without interrupting playback; Windows updater backs up first and preserves your personal `mpv.conf` & `modernx.conf`.
+- **Safe Release Updater:** Checks `mpv-notty` releases *(and `shinchiro` mpv builds on Windows)* without interrupting playback; re-running `install.sh` *(Linux)* or `update-mpv.ps1` *(Windows)* backs up first and preserves your watch history, bookmarks, and preferences *(plus `mpv.conf` & `modernx.conf` on Windows)*.
 
 ---
 
 ## Install
-
-### Linux (Wayland & X11)
-
-```bash
-git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
-cd mpv-notty
-./installer/install.sh
-```
-
-Installs cleanly to `${XDG_CONFIG_HOME:-~/.config}/mpv`, **auto-backs up any existing config** before modifying, and supports non-interactive flags:
-
-```bash
-./installer/install.sh --yes --mode full --gpu laptop --theme coral
-```
-
-- **Modes:** `--mode full` *(default, includes Anime4K v4 Fast)* or `--mode minimal` *(skips shaders)*
-- **Themes:** `--theme coral|amber|cyan|silver`
-- **GPU:** `--gpu laptop|dedicated`
-- **Uninstall** *(offers one-step restore of your pre-existing config backup)*:
-  ```bash
-  ~/.config/mpv/installer/uninstall.sh
-  ```
 
 ### Windows 10/11
 
@@ -89,7 +67,30 @@ Pick one of **3 modes** (no Administrator privileges required):
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\installer\uninstall.ps1"
 ```
 
-See **[docs/SETUP.md](docs/SETUP.md)** for Linux/Windows optional tools (`Python 3`, `FFmpeg`, `yt-dlp`, `wl-clipboard`/`xclip`, `kdialog`/`zenity`), language config, HDR monitors, and troubleshooting.
+### Linux (Wayland & X11)
+
+```bash
+git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
+cd mpv-notty
+./installer/install.sh
+```
+
+Installs cleanly to `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges, **auto-backs up any existing config** before modifying, and supports non-interactive flags:
+
+```bash
+./installer/install.sh --yes --mode full --gpu laptop --theme coral
+```
+
+- **Modes:** `--mode full` *(default, includes Anime4K v4 Fast)* or `--mode minimal` *(skips shaders)*
+- **GPU:** `--gpu laptop` *(default, 4K-safe)* or `--gpu dedicated` *(enables `profile=high-quality`)*
+- **Themes:** `--theme coral|amber|cyan|silver`
+
+**Uninstall** *(offers one-step restore of your pre-existing `~/.config/mpv` backup)*:
+```bash
+~/.config/mpv/installer/uninstall.sh
+```
+
+See **[docs/SETUP.md](docs/SETUP.md)** for Linux & Windows optional tools (`Python 3`, `FFmpeg`, `yt-dlp`, `wl-clipboard`/`xclip`, `kdialog`/`zenity`), language config, HDR monitors, and troubleshooting.
 
 ---
 
@@ -122,20 +123,25 @@ Press **`F1`** inside mpv anytime for the searchable cheat sheet.
 ```text
 mpv-notty/
 ├── config/
-│   ├── linux/    # Linux-adapted mpv.conf & input.conf (Wayland / X11 + ModernX right-click)
-│   ├── script-opts/  # modernx.conf, thumbfast.conf, autoload.conf, select.conf
-│   ├── scripts/  # qol.lua (cross-platform Windows + Linux QoL suite)
-│   ├── tools/    # sub_helper.py (cross-platform keyless online subtitle helper)
-│   └── ...       # Windows mpv.conf, input.conf, VERSION
-├── installer/    # install.sh / uninstall.sh (Linux) & install.ps1 / update-mpv.ps1 / uninstall.ps1 (Windows)
-├── launcher/     # mpv-launcher.cs (zero-flicker single-instance Windows C# launcher)
-├── themes/       # Extra Nocturne accent palettes (Amber, Cyan, Silver)
-└── docs/         # Detailed setup, languages, GPU/HDR tuning & troubleshooting
+│   ├── linux/          # Linux-adapted mpv.conf & input.conf (Wayland / X11 + ModernX right-click)
+│   ├── script-opts/    # modernx.conf, thumbfast.conf, autoload.conf, select.conf
+│   ├── scripts/        # qol.lua (cross-platform Windows + Linux QoL suite)
+│   ├── tools/          # sub_helper.py (cross-platform keyless online subtitle helper)
+│   └── ...             # Windows mpv.conf, input.conf, VERSION
+├── installer/
+│   ├── install.sh      # Linux installer (Wayland & X11, --mode / --gpu / --theme / --yes)
+│   ├── uninstall.sh    # Linux uninstaller (with one-step config backup restore)
+│   ├── install.ps1     # Windows 3-mode installer (Portable / Standard / DefaultPlayer)
+│   ├── update-mpv.ps1  # Windows safe updater (shinchiro mpv + mpv-notty releases)
+│   └── uninstall.ps1   # Windows uninstaller (with one-step %APPDATA%\mpv restore)
+├── launcher/           # mpv-launcher.cs (zero-flicker single-instance Windows C# launcher)
+├── themes/             # Extra Nocturne accent palettes (Amber, Cyan, Silver)
+└── docs/               # Detailed setup, languages, GPU/HDR tuning & troubleshooting
 ```
 
 ---
 
 ## Credits & License
 
-Original configs, scripts, launcher, and installer are licensed under the [MIT License](LICENSE).
+Original configs, scripts, launcher, and installers are licensed under the [MIT License](LICENSE).
 Upstream open-source projects fetched during install remain under their own licenses — see [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
