@@ -317,6 +317,504 @@ end
 
     # Normalize line endings before patching
     $mxNorm = $mxText.Replace("`r`n", "`n")
+
+    $oldCharAdv = @'
+    [8250] = 4.7, [8725] = 2.6,
+}
+
+-- average latin advance, for codepoints the table does not cover
+'@
+    $newCharAdv = @'
+    [8250] = 4.7, [8725] = 2.6,
+}
+
+-- Per-character advances of Inter at \fs20 in playres units (measured with libass.so.9);
+-- stored on CHAR_ADVANCE to avoid adding a top-level local (Lua 5.1 200-local limit).
+CHAR_ADVANCE.inter = {
+    [32] = 4.69, [33] = 4.77, [34] = 7.74, [35] = 10.47, [36] = 10.63, [37] = 16.25,
+    [38] = 10.63, [39] = 4.93, [40] = 6.02, [41] = 6.02, [42] = 10.63, [43] = 10.94,
+    [44] = 4.77, [45] = 7.58, [46] = 4.77, [47] = 5.94, [48] = 10.39, [49] = 6.72,
+    [50] = 10.08, [51] = 10.24, [52] = 10.71, [53] = 9.85, [54] = 10.24, [55] = 9.38,
+    [56] = 10.24, [57] = 10.24, [58] = 4.77, [59] = 5, [60] = 10.94, [61] = 10.94,
+    [62] = 10.94, [63] = 8.44, [64] = 15.94, [65] = 11.41, [66] = 10.78, [67] = 12.11,
+    [68] = 11.96, [69] = 9.93, [70] = 9.77, [71] = 12.35, [72] = 12.27, [73] = 4.46,
+    [74] = 9.46, [75] = 11.1, [76] = 9.38, [77] = 14.93, [78] = 12.43, [79] = 12.66,
+    [80] = 10.55, [81] = 12.66, [82] = 10.63, [83] = 10.63, [84] = 10.71, [85] = 12.27,
+    [86] = 11.41, [87] = 16.25, [88] = 11.25, [89] = 11.25, [90] = 10.39, [91] = 6.02,
+    [92] = 5.94, [93] = 6.02, [94] = 7.82, [95] = 7.5, [96] = 5.32, [97] = 9.3,
+    [98] = 10.16, [99] = 9.46, [100] = 10.16, [101] = 9.61, [102] = 6.1, [103] = 10.16,
+    [104] = 9.77, [105] = 3.99, [106] = 3.99, [107] = 9.07, [108] = 3.99, [109] = 14.46,
+    [110] = 9.77, [111] = 9.93, [112] = 10.16, [113] = 10.16, [114] = 6.25, [115] = 8.75,
+    [116] = 5.39, [117] = 9.77, [118] = 9.3, [119] = 13.52, [120] = 9.07, [121] = 9.3,
+    [122] = 9.14, [123] = 7.03, [124] = 5.47, [125] = 7.03, [126] = 10.94, [160] = 4.69,
+    [161] = 4.77, [171] = 9.61, [173] = 0, [183] = 4.77, [187] = 9.61, [191] = 8.44,
+    [193] = 11.41, [199] = 12.11, [201] = 9.93, [205] = 4.46, [209] = 12.43, [211] = 12.66,
+    [214] = 12.66, [218] = 12.27, [220] = 12.27, [223] = 10.16, [224] = 9.3, [225] = 9.3,
+    [226] = 9.3, [228] = 9.3, [229] = 9.3, [231] = 9.46, [232] = 9.61, [233] = 9.61,
+    [234] = 9.61, [235] = 9.61, [236] = 3.99, [237] = 3.99, [238] = 3.99, [241] = 9.77,
+    [242] = 9.93, [243] = 9.93, [244] = 9.93, [246] = 9.93, [249] = 9.77, [250] = 9.77,
+    [251] = 9.77, [252] = 9.77, [8199] = 10.71, [8201] = 2.97, [8211] = 8.28, [8212] = 16.57,
+    [8216] = 4.3, [8217] = 4.3, [8220] = 7.27, [8221] = 7.27, [8230] = 14.3, [8249] = 6.33,
+    [8250] = 6.33, [8725] = 5.78,
+}
+
+-- average latin advance, for codepoints the table does not cover
+'@
+    $oldCharNorm = $oldCharAdv.Replace("`r`n", "`n")
+    $newCharNorm = $newCharAdv.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldCharNorm)) {
+        $mxNorm = $mxNorm.Replace($oldCharNorm, $newCharNorm)
+    }
+
+    $oldTextWidth = @'
+-- width of str in playres units at the given font size
+local function text_width(str, fontsize)
+    local fs = fontsize or user_opts.time_font_size or ADVANCE_FS
+    local total = 0
+    for _, code in ipairs(utf8_codepoints(str)) do
+        total = total + (MSG_ADVANCE[code] or CHAR_ADVANCE[code] or ADVANCE_FALLBACK)
+    end
+    return total * (fs / ADVANCE_FS)
+end
+'@
+    $newTextWidth = @'
+-- width of str in playres units at the given font size (font-aware for Inter / non-Segoe fonts)
+local function text_width(str, fontsize)
+    local fs = fontsize or user_opts.time_font_size or ADVANCE_FS
+    local font = tostring(user_opts.font or ""):lower()
+    local is_inter = font:find("inter", 1, true) ~= nil
+    local is_segoe = font:find("segoe", 1, true) ~= nil
+    local tbl = is_inter and CHAR_ADVANCE.inter or CHAR_ADVANCE
+    local fallback = is_inter and 10.0 or ADVANCE_FALLBACK
+    local scale = is_inter and 1.02 or (is_segoe and 1.0 or 1.24)
+    local total = 0
+    for _, code in ipairs(utf8_codepoints(str)) do
+        total = total + (MSG_ADVANCE[code] or tbl[code] or fallback)
+    end
+    return total * (fs / ADVANCE_FS) * scale
+end
+'@
+    $oldTWNorm = $oldTextWidth.Replace("`r`n", "`n")
+    $newTWNorm = $newTextWidth.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldTWNorm)) {
+        $mxNorm = $mxNorm.Replace($oldTWNorm, $newTWNorm)
+    }
+
+    $oldToastGeom = @'
+    local fontsize = tonumber(user_opts.toast_font_size) or 20
+    local gap = tonumber(user_opts.track_flag_gap) or 2
+    local cap = tonumber(user_opts.toast_max_width) or 900
+    -- flag row (track cycle): head + vector flag + tail, centered.
+    -- An empty head still counts (rows no longer carry markers/numbers).
+    local asset, flag_w, flag_h = nil, 0, 0
+    if state.toast_flag_lang and state.toast_head ~= nil then
+        asset, flag_w, flag_h = get_flag_geometry(state.toast_flag_lang)
+        if not asset then
+            asset, flag_w, flag_h = nil, 0, 0
+        end
+    end
+    local pad_x = tonumber(user_opts.toast_pad_x)
+    if pad_x == nil or pad_x < 0 then pad_x = 22 end
+    local pad_y = tonumber(user_opts.toast_pad_y)
+    if pad_y == nil or pad_y < 0 then pad_y = 12 end
+    local text_dy = tonumber(user_opts.toast_text_dy) or 0
+    local pad_b = tonumber(user_opts.toast_pad_bottom)
+    if pad_b == nil or pad_b < 0 then pad_b = 0 end
+    local bar_len = tonumber(user_opts.toast_bar_length)
+    if bar_len == nil or bar_len < 0 or bar_len > 1 then bar_len = 1 end
+    local content_max = cap - pad_x * 2 - 10
+    local pill_w, pill_h, head_w, tail_w, head_gap
+    local content_w, content_h = 0, 0
+    local lines = nil
+    if asset then
+        head_w = toast_measure(state.toast_head, fontsize)
+        head_gap = ((head_w or 0) > 0) and gap or 0 -- >>> EDIT Desuka <<< -- function scope: also used by the paint block below
+        if state.toast_tail then
+            local budget = content_max - head_w - head_gap - flag_w - gap
+            if toast_measure(state.toast_tail, fontsize) > budget then
+                if budget > 30 then
+                    state.toast_tail = truncate_to_fit(state.toast_tail, budget, fontsize)
+                else
+                    state.toast_tail = nil
+                end
+            end
+            tail_w = state.toast_tail and toast_measure(state.toast_tail, fontsize) or 0
+        else
+            tail_w = 0
+        end
+        local total = head_w + head_gap + flag_w
+        if state.toast_tail then total = total + gap + tail_w end
+        pill_w = math.min(total + pad_x * 2 + 10, cap)
+        pill_h = math.max(fontsize * 1.35, flag_h) + pad_y * 2 + pad_b
+        content_w, content_h = total, math.max(fontsize * 1.35, flag_h)
+    else
+        lines = {}
+        for line in (state.toast_text .. "\\N"):gmatch("(.-)\\N") do lines[#lines + 1] = line end
+        if #lines == 0 then return end
+        for i, line in ipairs(lines) do
+            lines[i] = truncate_to_fit(line, content_max - 12, fontsize)
+        end
+        local maxw = 0
+        for _, line in ipairs(lines) do
+            local w = toast_measure(line, fontsize)
+            if w > maxw then maxw = w end
+        end
+        pill_w = maxw + pad_x * 2 + 10
+        pill_h = #lines * fontsize * 1.35 + pad_y * 2 + pad_b
+        content_w, content_h = maxw, #lines * fontsize * 1.35
+    end
+    -- fixed position: top-left | top-center | top-right, never moves with the OSC
+    local pos = user_opts.toast_position or "top-center"
+    local side = tonumber(user_opts.toast_side_margin) or 25
+    local cy = (tonumber(user_opts.toast_top_margin) or 80)
+    local cx = osc_param.playresx / 2
+    if pos == "top-left" then
+        cx = side + pill_w / 2
+    elseif pos == "top-right" then
+        cx = osc_param.playresx - side - pill_w / 2
+    end
+    -- keep the pill on screen (narrow/portrait video, wide pill)
+    cx = math.min(math.max(cx, pill_w / 2), math.max(pill_w / 2, osc_param.playresx - pill_w / 2))
+    -- top-anchored: the top edge stays at the margin, the pill grows downward
+    local y0 = cy + slide -- >>> EDIT Desuka <<< -- entrance rise: start below, settle at rest position
+    local y1 = y0 + pill_h
+    -- text (and bar) vertical center, optical nudge included
+    local tcy = y0 + pill_h / 2 + text_dy
+    local x0 = cx - pill_w / 2
+    local x1 = cx + pill_w / 2
+    if not asset then x1 = x1 - 10 end -- balance the text shift (plain only)
+'@
+    $newToastGeom = @'
+    local fontsize = tonumber(user_opts.toast_font_size) or 20
+    local gap = tonumber(user_opts.track_flag_gap) or 2
+    local pos = user_opts.toast_position or "top-center"
+    local side = tonumber(user_opts.toast_side_margin) or 25
+    local bar_pos = user_opts.toast_bar_position
+    if bar_pos ~= "left" and bar_pos ~= "top" and bar_pos ~= "bottom" then
+        bar_pos = (pos == "top-center") and "top" or "left"
+    end
+    local bar_w = tonumber(user_opts.toast_bar_width) or 4
+    if bar_w <= 0 then bar_w = 4 end
+    local cap = tonumber(user_opts.toast_max_width) or 900
+    if osc_param.playresx and osc_param.playresx > 0 then
+        cap = math.min(cap, math.max(160, osc_param.playresx - side * 2))
+    end
+    -- flag row (track cycle): head + vector flag + tail, centered.
+    -- An empty head still counts (rows no longer carry markers/numbers).
+    local asset, flag_w, flag_h = nil, 0, 0
+    if state.toast_flag_lang and state.toast_head ~= nil then
+        asset, flag_w, flag_h = get_flag_geometry(state.toast_flag_lang)
+        if not asset then
+            asset, flag_w, flag_h = nil, 0, 0
+        end
+    end
+    local pad_x = tonumber(user_opts.toast_pad_x)
+    if pad_x == nil or pad_x < 0 then pad_x = 22 end
+    local pad_y = tonumber(user_opts.toast_pad_y)
+    if pad_y == nil or pad_y < 0 then pad_y = 12 end
+    local text_dy = tonumber(user_opts.toast_text_dy) or 0
+    local pad_b = tonumber(user_opts.toast_pad_bottom)
+    if pad_b == nil or pad_b < 0 then pad_b = 0 end
+    local bar_len = tonumber(user_opts.toast_bar_length)
+    if bar_len == nil or bar_len < 0 or bar_len > 1 then bar_len = 1 end
+    local left_inset = (bar_pos == "left")
+        and math.max(pad_x, math.floor(pad_x / 2) + bar_w + 10)
+        or pad_x
+    local right_inset = pad_x
+    local content_max = math.max(40, cap - left_inset - right_inset)
+    local pill_w, pill_h, head_w, tail_w, head_gap
+    local content_w, content_h = 0, 0
+    local lines = nil
+    if asset then
+        head_w = toast_measure(state.toast_head, fontsize)
+        head_gap = ((head_w or 0) > 0) and gap or 0 -- >>> EDIT Desuka <<< -- function scope: also used by the paint block below
+        if state.toast_tail then
+            local budget = content_max - head_w - head_gap - flag_w - gap
+            if toast_measure(state.toast_tail, fontsize) > budget then
+                if budget > 30 then
+                    state.toast_tail = truncate_to_fit(state.toast_tail, budget, fontsize)
+                else
+                    state.toast_tail = nil
+                end
+            end
+            tail_w = state.toast_tail and toast_measure(state.toast_tail, fontsize) or 0
+        else
+            tail_w = 0
+        end
+        local total = head_w + head_gap + flag_w
+        if state.toast_tail then total = total + gap + tail_w end
+        pill_w = math.min(total + left_inset + right_inset, cap)
+        pill_h = math.max(fontsize * 1.35, flag_h) + pad_y * 2 + pad_b
+        content_w, content_h = total, math.max(fontsize * 1.35, flag_h)
+    else
+        lines = {}
+        for line in (state.toast_text .. "\\N"):gmatch("(.-)\\N") do lines[#lines + 1] = line end
+        if #lines == 0 then return end
+        for i, line in ipairs(lines) do
+            lines[i] = truncate_to_fit(line, content_max, fontsize)
+        end
+        local maxw = 0
+        for _, line in ipairs(lines) do
+            local w = toast_measure(line, fontsize)
+            if w > maxw then maxw = w end
+        end
+        pill_w = math.min(maxw + left_inset + right_inset, cap)
+        pill_h = #lines * fontsize * 1.35 + pad_y * 2 + pad_b
+        content_w, content_h = maxw, #lines * fontsize * 1.35
+    end
+    -- fixed position: top-left | top-center | top-right, never moves with the OSC
+    local cy = (tonumber(user_opts.toast_top_margin) or 80)
+    local cx = osc_param.playresx / 2
+    if pos == "top-left" then
+        cx = side + pill_w / 2
+    elseif pos == "top-right" then
+        cx = osc_param.playresx - side - pill_w / 2
+    end
+    -- keep the pill on screen (narrow/portrait video, wide pill)
+    cx = math.min(math.max(cx, pill_w / 2), math.max(pill_w / 2, osc_param.playresx - pill_w / 2))
+    -- top-anchored: the top edge stays at the margin, the pill grows downward
+    local y0 = cy + slide -- >>> EDIT Desuka <<< -- entrance rise: start below, settle at rest position
+    local y1 = y0 + pill_h
+    -- text (and bar) vertical center, optical nudge included
+    local tcy = y0 + pill_h / 2 + text_dy
+    local x0 = cx - pill_w / 2
+    local x1 = cx + pill_w / 2
+'@
+    $oldTGNorm = $oldToastGeom.Replace("`r`n", "`n")
+    $newTGNorm = $newToastGeom.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldTGNorm)) {
+        $mxNorm = $mxNorm.Replace($oldTGNorm, $newTGNorm)
+    }
+
+    $oldToastBar = @'
+    local function render_toast_bar()
+    -- accent bar: auto = left on corners, top when centered.
+    -- The bar belongs to the pill (box-anchored); the text moves freely
+    -- with text_dy. That decouples both: nudge the text, bar stays put.
+    local bar_pos = user_opts.toast_bar_position
+    if bar_pos ~= "left" and bar_pos ~= "top" and bar_pos ~= "bottom" then
+        bar_pos = (pos == "top-center") and "top" or "left"
+    end
+    local bar_w = tonumber(user_opts.toast_bar_width) or 4
+    if bar_w <= 0 then bar_w = 4 end
+    local bar_col
+    if user_opts.toast_bg_border_kind_colors then
+        bar_col = kind_col
+    else
+        bar_col = sanitize_hex_color(user_opts.toast_bar_color or "", "")
+        if bar_col == "" then bar_col = kind_col end
+    end
+    local bar_gap = tonumber(user_opts.toast_bar_gap)
+    -- only -1 (or invalid) means auto; other negatives push past the edge
+    if bar_gap == nil or bar_gap == -1 then
+        bar_gap = math.max(0, pad_y / 2 - bar_w / 2)
+    end
+    ass:new_event()
+    ass:pos(0, 0)
+    ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. osc_color_convert(bar_col) .. "&\\alpha&H" .. fade_aa .. "&}")
+    ass:draw_start()
+    -- plain pills are shortened by 10px (x1-10): center on the visual middle.
+    -- flag pills keep full width, centered on cx.
+    local vcx = asset and cx or (cx - 5)
+    if bar_pos == "top" or bar_pos == "bottom" then
+        local bw = content_w * bar_len
+        local bx0, bx1 = vcx - bw / 2, vcx + bw / 2
+        local by0, by1
+        if bar_pos == "top" then
+            by0, by1 = y0 + bar_gap, y0 + bar_gap + bar_w
+        else
+            by0, by1 = y1 - bar_gap - bar_w, y1 - bar_gap
+        end
+        ass:round_rect_cw(bx0, by0, bx1, by1, 2)
+    else
+        local bar_h = content_h * bar_len
+        local bar_x = x0 + pad_x / 2
+        local bar_cy = (y0 + y1) / 2 -- >>> EDIT Desuka <<< -- pill center, no text nudge
+        ass:round_rect_cw(bar_x, bar_cy - bar_h / 2, bar_x + bar_w, bar_cy + bar_h / 2, 2)
+    end
+    ass:draw_stop()
+    end
+    -- <<< CUSTOM Desuka >>>
+    if asset then
+        local total = head_w + head_gap + flag_w
+        if state.toast_tail then total = total + gap + tail_w end
+        local sx = cx - total / 2
+        -- head (skipped when empty: flag leads)
+        if (state.toast_head or "") ~= "" then
+            ass:new_event()
+            ass:pos(sx + head_w / 2, tcy)
+            ass:an(5)
+            ass:append(text_style .. (state.toast_head or ""))
+        end
+        -- flag (an=7 top-left, vertically centered)
+        local flag_ass = render_flag_geometry(asset, sx + head_w + head_gap, tcy - flag_h / 2, fade_aa)
+        if flag_ass then
+            ass:new_event()
+            ass:merge(flag_ass)
+        end
+        -- tail
+        if state.toast_tail then
+            ass:new_event()
+            ass:pos(sx + head_w + head_gap + flag_w + gap + tail_w / 2, tcy)
+            ass:an(5)
+            ass:append(text_style .. state.toast_tail)
+        end
+        render_toast_bar()
+        return
+    end
+    render_toast_bar()
+    -- text: single line centered (tight pill); multiline left-aligned, normal paragraph
+    local body = table.concat(lines, "\\N")
+    ass:new_event()
+    if #lines > 1 then -- >>> EDIT Desuka <<< -- paragraphs read left-aligned, single lines unchanged
+        ass:pos(x0 + pad_x, tcy)
+        ass:an(4)
+    else
+        ass:pos(cx - 2, tcy)
+        ass:an(5)
+    end
+'@
+    $newToastBar = @'
+    local function render_toast_bar()
+    -- accent bar: auto = left on corners, top when centered.
+    -- The bar belongs to the pill (box-anchored); the text moves freely
+    -- with text_dy. That decouples both: nudge the text, bar stays put.
+    local bar_col
+    if user_opts.toast_bg_border_kind_colors then
+        bar_col = kind_col
+    else
+        bar_col = sanitize_hex_color(user_opts.toast_bar_color or "", "")
+        if bar_col == "" then bar_col = kind_col end
+    end
+    local bar_gap = tonumber(user_opts.toast_bar_gap)
+    -- only -1 (or invalid) means auto; other negatives push past the edge
+    if bar_gap == nil or bar_gap == -1 then
+        bar_gap = math.max(0, pad_y / 2 - bar_w / 2)
+    end
+    ass:new_event()
+    ass:pos(0, 0)
+    ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. osc_color_convert(bar_col) .. "&\\alpha&H" .. fade_aa .. "&}")
+    ass:draw_start()
+    local vcx = cx
+    if bar_pos == "top" or bar_pos == "bottom" then
+        local bw = content_w * bar_len
+        local bx0, bx1 = vcx - bw / 2, vcx + bw / 2
+        local by0, by1
+        if bar_pos == "top" then
+            by0, by1 = y0 + bar_gap, y0 + bar_gap + bar_w
+        else
+            by0, by1 = y1 - bar_gap - bar_w, y1 - bar_gap
+        end
+        ass:round_rect_cw(bx0, by0, bx1, by1, 2)
+    else
+        local bar_h = content_h * bar_len
+        local bar_x = x0 + math.floor(pad_x / 2)
+        local bar_cy = (y0 + y1) / 2 -- >>> EDIT Desuka <<< -- pill center, no text nudge
+        ass:round_rect_cw(bar_x, bar_cy - bar_h / 2, bar_x + bar_w, bar_cy + bar_h / 2, 2)
+    end
+    ass:draw_stop()
+    end
+    -- <<< CUSTOM Desuka >>>
+    if asset then
+        local total = head_w + head_gap + flag_w
+        if state.toast_tail then total = total + gap + tail_w end
+        local sx = (bar_pos == "left") and (x0 + left_inset) or (cx - total / 2)
+        -- head (skipped when empty: flag leads)
+        if (state.toast_head or "") ~= "" then
+            ass:new_event()
+            ass:pos(sx + head_w / 2, tcy)
+            ass:an(5)
+            ass:append(text_style .. (state.toast_head or ""))
+        end
+        -- flag (an=7 top-left, vertically centered)
+        local flag_ass = render_flag_geometry(asset, sx + head_w + head_gap, tcy - flag_h / 2, fade_aa)
+        if flag_ass then
+            ass:new_event()
+            ass:merge(flag_ass)
+        end
+        -- tail
+        if state.toast_tail then
+            ass:new_event()
+            ass:pos(sx + head_w + head_gap + flag_w + gap + tail_w / 2, tcy)
+            ass:an(5)
+            ass:append(text_style .. state.toast_tail)
+        end
+        render_toast_bar()
+        return
+    end
+    render_toast_bar()
+    -- text: left-bar & multiline toasts left-align (\an4) past the accent bar so text
+    -- can never overlap the bar or left edge; top/bottom-bar single lines stay centered.
+    local body = table.concat(lines, "\\N")
+    ass:new_event()
+    if #lines > 1 or bar_pos == "left" then
+        ass:pos(x0 + left_inset, tcy)
+        ass:an(4)
+    else
+        ass:pos(cx, tcy)
+        ass:an(5)
+    end
+'@
+    $oldTBNorm = $oldToastBar.Replace("`r`n", "`n")
+    $newTBNorm = $newToastBar.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldTBNorm)) {
+        $mxNorm = $mxNorm.Replace($oldTBNorm, $newTBNorm)
+    }
+
+    $oldTrackPad = @'
+    local pad_x, pad_y = 12, 8
+    local header_h = fontsize * 1.2
+    local total = #m.items
+    local visible = math.min(total, max_rows)
+    local scrollable = total > max_rows
+    -- >>> CUSTOM Desuka <<<
+    -- Scrollbar air: rows end sb_gap before the bar, the bar sits sb_right
+    -- from the right edge (mirrors the rows' left inset), and the first
+    -- row clears the header separator by top_gap.
+    local sb_w, sb_right, sb_gap, top_gap = 6, 3, 0, 6
+'@
+    $newTrackPad = @'
+    local pad_x, pad_y = 14, 8
+    local header_h = fontsize * 1.2
+    local total = #m.items
+    local visible = math.min(total, max_rows)
+    local scrollable = total > max_rows
+    -- >>> CUSTOM Desuka <<<
+    -- Scrollbar air: rows end sb_gap before the bar, the bar sits sb_right
+    -- from the right edge (mirrors the rows' left inset), and the first
+    -- row clears the header separator by top_gap.
+    local sb_w, sb_right, sb_gap, top_gap = 6, 3, 4, 6
+'@
+    $oldTPNorm = $oldTrackPad.Replace("`r`n", "`n")
+    $newTPNorm = $newTrackPad.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldTPNorm)) {
+        $mxNorm = $mxNorm.Replace($oldTPNorm, $newTPNorm)
+    }
+
+    $oldAdvPad = @'
+    local pad_x, pad_y = 12, 8
+    local header_h = fontsize * 1.2
+    local total = #m.items
+    local visible = math.min(total, max_rows)
+    local scrollable = total > max_rows
+    local sb_w, sb_right, sb_gap, top_gap = 6, 3, 0, 6
+'@
+    $newAdvPad = @'
+    local pad_x, pad_y = 14, 8
+    local header_h = fontsize * 1.2
+    local total = #m.items
+    local visible = math.min(total, max_rows)
+    local scrollable = total > max_rows
+    local sb_w, sb_right, sb_gap, top_gap = 6, 3, 4, 6
+'@
+    $oldAPNorm = $oldAdvPad.Replace("`r`n", "`n")
+    $newAPNorm = $newAdvPad.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldAPNorm)) {
+        $mxNorm = $mxNorm.Replace($oldAPNorm, $newAPNorm)
+    }
+
     $oldNorm = $oldAdvOpen.Replace("`r`n", "`n")
     $newNorm = $newAdvOpen.Replace("`r`n", "`n")
     if ($mxNorm.Contains($oldNorm)) {

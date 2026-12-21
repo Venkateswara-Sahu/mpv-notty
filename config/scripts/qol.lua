@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "1.2.0"
+local NOTTY_VERSION = "1.2.1"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -115,11 +115,70 @@ mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
 mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
 mp.set_property_bool("user-data/qol/discord-rpc", prefs.discord_rpc)
 
+local function utf8_len(s)
+    local count, i, n = 0, 1, #s
+    while i <= n do
+        local c = s:byte(i)
+        if c >= 0xF0 then i = i + 4
+        elseif c >= 0xE0 then i = i + 3
+        elseif c >= 0xC0 then i = i + 2
+        else i = i + 1 end
+        count = count + 1
+    end
+    return count
+end
+
+local function utf8_sub_chars(s, max_chars)
+    local count, i, n = 0, 1, #s
+    while i <= n do
+        if count >= max_chars then return s:sub(1, i - 1) end
+        local c = s:byte(i)
+        if c >= 0xF0 then i = i + 4
+        elseif c >= 0xE0 then i = i + 3
+        elseif c >= 0xC0 then i = i + 2
+        else i = i + 1 end
+        count = count + 1
+    end
+    return s
+end
+
+local function short_text(text, max_chars)
+    max_chars = max_chars or 68
+    local s = tostring(text or "")
+    if utf8_len(s) <= max_chars then return s end
+    return utf8_sub_chars(s, math.max(4, max_chars - 1)) .. "…"
+end
+
+-- Smart extension-preserving truncation for filenames in toasts (e.g. long .srt/.ass names)
+local function short_filename(name, max_chars)
+    max_chars = max_chars or 42
+    local s = tostring(name or "")
+    if utf8_len(s) <= max_chars then return s end
+    local ext = s:match("(%.[^%.\\/]+)$") or ""
+    if #ext > 10 then ext = "" end
+    local stem = ext ~= "" and s:sub(1, #s - #ext) or s
+    local keep = max_chars - utf8_len(ext) - 1
+    if keep < 8 then
+        return short_text(s, max_chars)
+    end
+    return utf8_sub_chars(stem, keep) .. "…" .. ext
+end
+
 local function toast(kind, source, text, duration)
-    if duration then
-        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, text, tostring(duration))
+    local msg = tostring(text or "")
+    if msg:find("\n", 1, true) then
+        local out = {}
+        for line in (msg .. "\n"):gmatch("(.-)\n") do
+            out[#out + 1] = short_text(line, 74)
+        end
+        msg = table.concat(out, "\n")
     else
-        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, text)
+        msg = short_text(msg, 74)
+    end
+    if duration then
+        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, msg, tostring(duration))
+    else
+        mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, msg)
     end
 end
 
@@ -340,7 +399,7 @@ if not is_windows then
         }, function(path)
             mp.commandv("sub-add", path, "select")
             local _, fname = utils.split_path(path)
-            toast("success", "qol-sub", "Loaded subtitle: " .. (fname or path), 2.6)
+            toast("success", "qol-sub", "Loaded subtitle: " .. short_filename(fname or path, 44), 2.6)
         end)
     end)
 
@@ -353,7 +412,7 @@ if not is_windows then
         }, function(path)
             mp.commandv("audio-add", path, "select")
             local _, fname = utils.split_path(path)
-            toast("success", "qol-audio", "Loaded audio track: " .. (fname or path), 2.6)
+            toast("success", "qol-audio", "Loaded audio track: " .. short_filename(fname or path, 44), 2.6)
         end)
     end)
 
@@ -504,7 +563,7 @@ do
                 mp.set_property_number("sub-delay", saved.delay)
             end
             local _, sub_name = utils.split_path(saved.sub)
-            toast("success", "qol-sub", "Loaded saved subtitle: " .. (sub_name or saved.sub), 3.0)
+            toast("success", "qol-sub", "Loaded saved subtitle: " .. short_filename(sub_name or saved.sub, 42), 3.0)
             mp.add_timeout(0.6, function() restoring_sub = false end)
         end
     end)
@@ -538,7 +597,7 @@ do
         end
         mp.commandv("async", "screenshot", mode or "subtitles")
         local label = rel ~= "" and ("mpv Screenshots" .. path_sep .. (is_windows and rel:gsub("/", "\\") or rel)) or "mpv Screenshots"
-        toast("success", "qol-ss", "Screenshot" .. (mode == "video" and " (no subs)" or "") .. " saved to " .. label, 2.5)
+        toast("success", "qol-ss", "Screenshot" .. (mode == "video" and " (no subs)" or "") .. " saved to " .. short_text(label, 42), 2.5)
     end
 
     mp.add_key_binding(nil, "screenshot", function() take_screenshot("subtitles") end)
@@ -1002,7 +1061,7 @@ do
         }, function(ok, res)
             if ok and res and res.status == 0 then
                 local label = rel ~= "" and ("mpv Clips" .. path_sep .. (is_windows and rel:gsub("/", "\\") or rel)) or "mpv Clips"
-                toast("success", "qol-clip", kind:upper() .. " clip saved to " .. label, 3.5)
+                toast("success", "qol-clip", kind:upper() .. " clip saved to " .. short_text(label, 46), 3.5)
             elseif not ok or (res and res.error_string == "init") then
                 local hint = is_windows
                     and "FFmpeg not found — install via: winget install Gyan.FFmpeg"
@@ -1427,7 +1486,7 @@ do
         end
 
         if #entries == 0 then
-            toast("warn", "qol-browse", "No videos or subfolders in " .. dir, 2.5)
+            toast("warn", "qol-browse", "No videos or subfolders in " .. short_text(dir, 40), 2.5)
             return
         end
 
@@ -1552,7 +1611,7 @@ do
                             return
                         end
                         mp.commandv("sub-add", dl.path, "select")
-                        toast("success", "qol-subdl", "Subtitle loaded: " .. (dl.name or "saved"), 3.2)
+                        toast("success", "qol-subdl", "Subtitle loaded: " .. short_filename(dl.name or "saved", 44), 3.2)
                     end)
                 end,
             })
@@ -1724,7 +1783,7 @@ do
         for i = 2, extra_limit do
             mp.commandv("sub-add", candidates[i].path, "auto")
         end
-        toast("success", "qol-subdl", "Loaded local subtitle: " .. candidates[1].name, 3.0)
+        toast("success", "qol-subdl", "Loaded local subtitle: " .. short_filename(candidates[1].name, 42), 3.0)
         return true
     end
 
@@ -1761,7 +1820,7 @@ do
                 end
                 mp.commandv("sub-add", dl.path, "select")
                 local tag = dl.hash_match and " (Exact Sync)" or ""
-                toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. (dl.name or "saved"), 3.5)
+                toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. short_filename(dl.name or "saved", 38), 3.5)
             end, true)
         end)
     end)
