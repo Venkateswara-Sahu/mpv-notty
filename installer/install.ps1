@@ -159,10 +159,21 @@ try {
         'local menupath = rest:sub(mi + 6):match("^%s*(.-)%s*$")',
         'local menupath = rest:sub(mi + 6):gsub("%s*#.*$", ""):match("^%s*(.-)%s*$")'
     )
-    $mxText = $mxText.Replace(
-        'mp.commandv("script-message-to", "custom_screenshot_folder", "custom_screenshot_folder-shot", user_opts.screenshot_flag) -- >>> EDIT Desuka <<< -- numbered via script, never collides',
-        'mp.commandv("script-binding", "qol/screenshot")'
-    )
+    $oldShot = @'
+    ne.eventresponder["mbtn_left_up"] = function()
+        mp.commandv("script-message-to", "custom_screenshot_folder", "custom_screenshot_folder-shot", user_opts.screenshot_flag) -- >>> EDIT Desuka <<< -- numbered via script, never collides
+    end
+'@
+    $newShot = @'
+    ne.eventresponder["mbtn_left_up"] = function()
+        mp.commandv("script-binding", "qol/screenshot")
+    end
+    ne.eventresponder["mbtn_right_up"] = function()
+        mp.commandv("script-binding", "qol/screenshot-video")
+    end
+'@
+    $mxText = $mxText.Replace($oldShot.Replace("`r`n", "`n"), $newShot.Replace("`r`n", "`n"))
+    $mxText = $mxText.Replace($oldShot, $newShot)
 
     $oldAdvOpen = @'
 function adv_menu_show(node, header, parent, trail, offset)
@@ -964,6 +975,482 @@ end
     if ($mxNorm.Contains($oldVNorm)) {
         $mxNorm = $mxNorm.Replace($oldVNorm, $newVNorm)
     }
+    $oldOverrides = @'
+function adv_menu_overrides()
+    -- menupath -> { key, cmd }: applied over the parsed row (same shape),
+    -- so the menu always mirrors the effective binds. Presentation-only:
+    -- input.conf (and the native menu) is left untouched.
+    return {
+        -- stale key hints (key rebound elsewhere, row still runs on click)
+        ["Navigate > Jump 5 min forward"]  = { key = "_", cmd = "seek 300 exact" },
+        ["Navigate > Jump 5 min backward"] = { key = "_", cmd = "seek -300 exact" },
+        -- managed mislabel (Up/Down do -/+85 and now volume): keep the row
+        -- clickable with the honest command instead of deleting it
+        ["Navigate > Jump 30 sec forward"]  = { key = "_", cmd = "seek 30 exact" },
+        ["Navigate > Jump 30 sec backward"] = { key = "_", cmd = "seek -30 exact" },
+        ["Video > Toggle Deinterlace"]     = { key = "_", cmd = "cycle deinterlace" },
+        ["Exit"]                           = { key = "_", cmd = "quit" },
+        ["View > Show Audio Tracks"]      = { key = "_", cmd = "script-message-to mpvnet show-audio-tracks" },
+        -- click == keybind (row ran the unmanaged variant, key runs the Desuka one)
+        ["Subtitle > Cycle/Next"]        = { key = "j", cmd = "script-message-to modernx cycle-sub" },
+        ["Audio > Cycle/Next"]           = { key = "a", cmd = "cycle audio" },
+        -- stale commands (rebind replaced the action)
+        ["Play/Pause"] = { key = "Space", cmd = "cycle pause" },
+        ["Toggle Fullscreen"] = { key = "f", cmd = "cycle fullscreen" },
+        ["AnimeJaNai > Toggle AnimeJaNai Stats"] = { key = "Ctrl+j", cmd = "script-binding animejanaistats/show_animejanai_stats" },
+    }
+end
+'@
+    $newOverrides = @'
+function adv_menu_overrides()
+    -- Optional presentation overrides: menupath -> { key, cmd }.
+    -- Kept empty for native mpv-notty input.conf menus.
+    return {}
+end
+'@
+    $oldOvNorm = $oldOverrides.Replace("`r`n", "`n")
+    $newOvNorm = $newOverrides.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldOvNorm)) {
+        $mxNorm = $mxNorm.Replace($oldOvNorm, $newOvNorm)
+    }
+
+    $oldAdvLevel = @'
+function adv_menu_level(node, parent_name, header)
+    local raw = {}
+    if parent_name then raw[#raw + 1] = { back = true, label = "‹ " .. parent_name } end
+    for _, e in ipairs(node.order) do
+        if e.kind == "sep" then
+            raw[#raw + 1] = { sep = true }
+        elseif e.kind == "leaf" then
+            raw[#raw + 1] = { label = e.label, cmd = e.cmd }
+        else
+            raw[#raw + 1] = { group = e.node, label = e.node.name .. "  ›" }
+        end
+    end
+    -- collapse separator runs, trim leading/trailing (never the back row)
+    local items = {}
+    for _, it in ipairs(raw) do
+        if it.sep then
+            if #items > 0 and not items[#items].sep and not items[#items].back then
+                items[#items + 1] = it
+            end
+        else
+            items[#items + 1] = it
+        end
+    end
+    while #items > 0 and items[#items].sep do items[#items] = nil end
+    local fontsize = user_opts.track_menu_font_size or 18
+    local width = text_width(header or texts.menu or "Menu", fontsize)
+    for _, item in ipairs(items) do
+        if not item.sep then
+            width = math.max(width, text_width(item.label, fontsize))
+        end
+    end
+    return items, width
+end
+'@
+    $newAdvLevel = @'
+function adv_menu_item_state(cmd)
+    if not cmd or cmd == "" then return nil end
+    local c = cmd:gsub("^%s+", ""):gsub("%s+$", "")
+
+    -- QoL persistent & live toggles
+    if c == "script-binding qol/toggle-auto-sub" then
+        local on = mp.get_property_bool("user-data/qol/auto-find-subs", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/toggle-auto-skip-oped" then
+        local on = mp.get_property_bool("user-data/qol/auto-skip-oped", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/toggle-auto-pause" then
+        local on = mp.get_property_bool("user-data/qol/auto-pause-minimize", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/toggle-sponsorblock" then
+        local on = mp.get_property_bool("user-data/qol/sponsorblock", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/toggle-discord-rpc" then
+        local on = mp.get_property_bool("user-data/qol/discord-rpc", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+
+    -- Native mpv toggles
+    elseif c == "cycle sub-visibility" or c == "osd-msg cycle sub-visibility" then
+        local on = mp.get_property_bool("sub-visibility", true)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "osd-msg cycle mute" or c == "cycle mute" then
+        local on = mp.get_property_bool("mute", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/deband" or c == "cycle deband" or c == "osd-msg cycle deband" then
+        local on = mp.get_property_bool("deband", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "cycle fullscreen" or c == "osd-msg cycle fullscreen" then
+        local on = mp.get_property_bool("fullscreen", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "osd-msg cycle ontop" or c == "cycle ontop" then
+        local on = mp.get_property_bool("ontop", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c:find("loop%-file", 1) then
+        local lf = tostring(mp.get_property("loop-file", "no") or "no")
+        local on = (lf ~= "no" and lf ~= "0" and lf ~= "" and lf ~= "false")
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "ab-loop" then
+        local a = mp.get_property_number("ab-loop-a")
+        local b = mp.get_property_number("ab-loop-b")
+        if a and b then
+            return { kind = "toggle", on = true, text = "ON" }
+        elseif a then
+            return { kind = "toggle", on = true, warn = true, text = "A SET" }
+        end
+        return { kind = "toggle", on = false, text = "OFF" }
+
+    -- Live value badges for reset/info rows
+    elseif c == "script-binding qol/sub-delay-reset" then
+        local d = mp.get_property_number("sub-delay", 0) or 0
+        if math.abs(d) >= 0.01 then
+            return { kind = "value", accent = true, text = string.format("%+.1fs", d) }
+        end
+        return { kind = "value", accent = false, text = "0.0s" }
+    elseif c == "script-binding qol/pic-reset" then
+        local mod = math.abs(mp.get_property_number("brightness", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("contrast", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("saturation", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("gamma", 0) or 0) > 0.01
+        return { kind = "value", accent = mod, text = mod and "Modified" or "Default" }
+
+    -- Radio choices: Audio Presets, Anime4K Modes, Playback Speed
+    elseif c == "script-binding qol/audio-default"
+        or c == "script-binding qol/audio-night"
+        or c == "script-binding qol/audio-voice"
+        or c == "script-binding qol/audio-bass" then
+        local preset = mp.get_property("user-data/qol/audio-preset", "default")
+        local target = c:match("qol/audio%-(%w+)$")
+        return { kind = "radio", active = (preset == target) }
+    elseif c == "script-binding qol/shader-off"
+        or c == "script-binding qol/shader-crisp"
+        or c == "script-binding qol/shader-soft" then
+        local mode = mp.get_property("user-data/qol/shader-mode", "off")
+        local target = c:match("qol/shader%-(%w+)$")
+        return { kind = "radio", active = (mode == target) }
+    else
+        local spd = c:match("set%s+speed%s+([%d%.]+)$")
+        if spd then
+            local target = tonumber(spd)
+            local cur = mp.get_property_number("speed", 1.0)
+            if target and cur then
+                return { kind = "radio", active = (math.abs(cur - target) < 0.01) }
+            end
+        end
+    end
+    return nil
+end
+
+function adv_menu_group_state(name)
+    if not name or name == "" then return nil end
+    if name == "Anime4K" then
+        local mode = mp.get_property("user-data/qol/shader-mode", "off")
+        if mode == "crisp" then return { kind = "group_val", accent = true, text = "Crisp" }
+        elseif mode == "soft" then return { kind = "group_val", accent = true, text = "Soft" }
+        else return { kind = "group_val", accent = false, text = "Off" } end
+    elseif name == "Preset" then
+        local p = mp.get_property("user-data/qol/audio-preset", "default")
+        local map = { default = "Flat", night = "Night", voice = "Voice", bass = "Bass" }
+        return { kind = "group_val", accent = (p ~= "default"), text = map[p] or p }
+    elseif name == "Speed" then
+        local spd = mp.get_property_number("speed", 1.0) or 1.0
+        local txt = string.format("%.2gx", spd)
+        return { kind = "group_val", accent = (math.abs(spd - 1.0) >= 0.01), text = txt }
+    elseif name == "Picture" then
+        local mod = math.abs(mp.get_property_number("brightness", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("contrast", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("saturation", 0) or 0) > 0.01
+            or math.abs(mp.get_property_number("gamma", 0) or 0) > 0.01
+        if mod then return { kind = "group_val", accent = true, text = "Modified" } end
+        return nil
+    elseif name == "Subtitles" then
+        if mp.get_property_bool("idle-active", true) then return nil end
+        local sid = mp.get_property("sid", "no")
+        local has_sel = (sid ~= nil and sid ~= "no" and sid ~= "false" and sid ~= "")
+        local vis = mp.get_property_bool("sub-visibility", true)
+        if has_sel and vis then
+            return { kind = "group_val", ok = true, text = "ON" }
+        elseif has_sel and not vis then
+            return { kind = "group_val", warn = true, text = "Hidden" }
+        end
+        return { kind = "group_val", accent = false, text = "None" }
+    end
+    return nil
+end
+
+function adv_menu_level(node, parent_name, header)
+    local raw = {}
+    if parent_name then raw[#raw + 1] = { back = true, label = "‹ " .. parent_name } end
+    for _, e in ipairs(node.order) do
+        if e.kind == "sep" then
+            raw[#raw + 1] = { sep = true }
+        elseif e.kind == "leaf" then
+            raw[#raw + 1] = { label = e.label, cmd = e.cmd, state = adv_menu_item_state(e.cmd) }
+        else
+            local gst = adv_menu_group_state(e.node.name)
+            raw[#raw + 1] = {
+                group = e.node,
+                label = gst and e.node.name or (e.node.name .. "  ›"),
+                state = gst,
+            }
+        end
+    end
+    -- collapse separator runs, trim leading/trailing (never the back row)
+    local items = {}
+    for _, it in ipairs(raw) do
+        if it.sep then
+            if #items > 0 and not items[#items].sep and not items[#items].back then
+                items[#items + 1] = it
+            end
+        else
+            items[#items + 1] = it
+        end
+    end
+    while #items > 0 and items[#items].sep do items[#items] = nil end
+    local fontsize = user_opts.track_menu_font_size or 18
+    local badge_fs = math.max(11, math.floor(fontsize * 0.78 + 0.5))
+    local radio_prefix_w = text_width("●  ", fontsize)
+    local width = text_width(header or texts.menu or "Menu", fontsize)
+    for _, item in ipairs(items) do
+        if not item.sep then
+            local w = text_width(item.label, fontsize)
+            local st = item.state
+            if st and st.kind == "toggle" then
+                local btxt = (st.on and "● " or "○ ") .. st.text
+                w = w + 18 + text_width(btxt, badge_fs) + 14
+            elseif st and st.kind == "value" then
+                w = w + 18 + text_width(st.text, badge_fs) + 12
+            elseif st and st.kind == "group_val" then
+                w = w + 18 + text_width(st.text, badge_fs) + 12 + text_width("  ›", fontsize)
+            elseif st and st.kind == "radio" then
+                w = w + radio_prefix_w
+            end
+            width = math.max(width, w)
+        end
+    end
+    return items, width
+end
+'@
+    $oldALNorm = $oldAdvLevel.Replace("`r`n", "`n")
+    $newALNorm = $newAdvLevel.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldALNorm)) {
+        $mxNorm = $mxNorm.Replace($oldALNorm, $newALNorm)
+    }
+
+    $oldAdvRow = @'
+                local style = "{\\blur0\\bord0\\1c&HFFFFFF&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}"
+                local tx = g.x0 + g.pad_x
+                local ty = (r.y0 + r.y1) / 2 + dy
+                local avail = r.x1 - tx - 4
+                ass:new_event()
+                ass:pos(tx, ty)
+                ass:an(4)
+                ass:append(style)
+                ass:append(track_menu_fit(item.label, avail, g.fontsize))
+'@
+    $newAdvRow = @'
+                local tx = g.x0 + g.pad_x
+                local ty = (r.y0 + r.y1) / 2 + dy
+                local avail = r.x1 - tx - 4
+                local st = item.state
+                if st and st.kind == "toggle" then
+                    local badge_fs = math.max(11, math.floor(g.fontsize * 0.78 + 0.5))
+                    local btxt = (st.on and "● " or "○ ") .. st.text
+                    local bw = text_width(btxt, badge_fs) + 14
+                    local bh = math.max(14, math.floor(g.row_h * 0.66))
+                    local bx1 = r.x1 - g.pad_x + 4
+                    local bx0 = bx1 - bw
+                    local on_col = st.warn
+                        and osc_color_convert(sanitize_hex_color(user_opts.toast_warn_color, "#FBBF24"))
+                        or osc_color_convert(sanitize_hex_color(user_opts.toast_success_color, "#34D399"))
+                    local off_col = "78868A"
+                    local pill_col = st.on and on_col or "FFFFFF"
+                    local pill_op = st.on and 0.18 or 0.07
+                    local pill_aa = string.format("%02X", math.floor((1 - pill_op * fade) * 255 + 0.5))
+
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. pill_col .. "&\\alpha&H" .. pill_aa .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(bx0, ty - bh / 2, bx1, ty + bh / 2, bh / 2)
+                    ass:draw_stop()
+
+                    ass:new_event()
+                    ass:pos((bx0 + bx1) / 2, ty)
+                    ass:an(5)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. (st.on and on_col or off_col) .. "&\\fs" .. badge_fs
+                        .. "\\fn" .. user_opts.font .. (st.on and "\\b1" or "\\b0") .. "\\alpha&H" .. fa .. "&}")
+                    ass:append(btxt)
+
+                    avail = math.max(20, (bx0 - 10) - tx)
+                    local style = "{\\blur0\\bord0\\1c&HFFFFFF&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}"
+                    ass:new_event()
+                    ass:pos(tx, ty)
+                    ass:an(4)
+                    ass:append(style)
+                    ass:append(track_menu_fit(item.label, avail, g.fontsize))
+                elseif st and (st.kind == "value" or st.kind == "group_val") then
+                    local badge_fs = math.max(11, math.floor(g.fontsize * 0.78 + 0.5))
+                    local chev_w = (st.kind == "group_val") and text_width("  ›", g.fontsize) or 0
+                    local bw = text_width(st.text, badge_fs) + 12
+                    local bh = math.max(14, math.floor(g.row_h * 0.64))
+                    local right_edge = r.x1 - g.pad_x + 4
+                    local bx1 = right_edge - chev_w
+                    local bx0 = bx1 - bw
+                    local vcol = "78868A"
+                    local active_v = false
+                    if st.ok then
+                        vcol = osc_color_convert(sanitize_hex_color(user_opts.toast_success_color, "#34D399"))
+                        active_v = true
+                    elseif st.warn then
+                        vcol = osc_color_convert(sanitize_hex_color(user_opts.toast_warn_color, "#FBBF24"))
+                        active_v = true
+                    elseif st.accent then
+                        vcol = osc_color_convert(sanitize_hex_color(user_opts.seekbarfg_color, "#E85D4A"))
+                        active_v = true
+                    end
+                    local pill_col = active_v and vcol or "FFFFFF"
+                    local pill_op = active_v and 0.16 or 0.06
+                    local pill_aa = string.format("%02X", math.floor((1 - pill_op * fade) * 255 + 0.5))
+
+                    ass:new_event()
+                    ass:pos(0, 0)
+                    ass:an(7)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. pill_col .. "&\\alpha&H" .. pill_aa .. "&}")
+                    ass:draw_start()
+                    ass:round_rect_cw(bx0, ty - bh / 2, bx1, ty + bh / 2, bh / 2)
+                    ass:draw_stop()
+
+                    ass:new_event()
+                    ass:pos((bx0 + bx1) / 2, ty)
+                    ass:an(5)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. vcol .. "&\\fs" .. badge_fs
+                        .. "\\fn" .. user_opts.font .. (active_v and "\\b1" or "\\b0") .. "\\alpha&H" .. fa .. "&}")
+                    ass:append(st.text)
+
+                    if st.kind == "group_val" then
+                        ass:new_event()
+                        ass:pos(right_edge, ty)
+                        ass:an(6)
+                        ass:append("{\\blur0\\bord0\\1c&H999999&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}")
+                        ass:append("›")
+                    end
+
+                    avail = math.max(20, (bx0 - 10) - tx)
+                    local style = "{\\blur0\\bord0\\1c&HFFFFFF&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}"
+                    ass:new_event()
+                    ass:pos(tx, ty)
+                    ass:an(4)
+                    ass:append(style)
+                    ass:append(track_menu_fit(item.label, avail, g.fontsize))
+                elseif st and st.kind == "radio" then
+                    local dot_w = text_width("●  ", g.fontsize)
+                    local accent_col = osc_color_convert(sanitize_hex_color(user_opts.seekbarfg_color, "#E85D4A"))
+                    local off_col = "78868A"
+                    ass:new_event()
+                    ass:pos(tx, ty)
+                    ass:an(4)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. (st.active and accent_col or off_col) .. "&\\fs" .. g.fontsize
+                        .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}")
+                    ass:append(st.active and "●" or "○")
+
+                    local lcol = st.active and "FFFFFF" or "C5C2B6"
+                    local lbold = st.active and "\\b1" or "\\b0"
+                    ass:new_event()
+                    ass:pos(tx + dot_w, ty)
+                    ass:an(4)
+                    ass:append("{\\blur0\\bord0\\1c&H" .. lcol .. "&\\fs" .. g.fontsize
+                        .. "\\fn" .. user_opts.font .. lbold .. "\\alpha&H" .. fa .. "&}")
+                    ass:append(track_menu_fit(item.label, math.max(20, avail - dot_w), g.fontsize))
+                else
+                    local style = "{\\blur0\\bord0\\1c&HFFFFFF&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}"
+                    ass:new_event()
+                    ass:pos(tx, ty)
+                    ass:an(4)
+                    ass:append(style)
+                    ass:append(track_menu_fit(item.label, avail, g.fontsize))
+                end
+'@
+    $oldARNorm = $oldAdvRow.Replace("`r`n", "`n")
+    $newARNorm = $newAdvRow.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldARNorm)) {
+        $mxNorm = $mxNorm.Replace($oldARNorm, $newARNorm)
+    }
+
+    $oldShaderSt = @'
+function shader_state()
+    local a4k, ajn = nil, nil
+    local raw = mp.get_property_native("glsl-shaders", nil)
+    local parts = {}
+    if type(raw) == "table" then
+        parts = raw
+    elseif type(raw) == "string" and raw ~= "" then
+        for p in raw:gmatch("([^;,]+)") do parts[#parts + 1] = p end
+    end
+    local set = {}
+    for _, p in ipairs(parts) do
+        local base = tostring(p):match("^%s*(.-)%s*$"):match("([^/\\]+)$")
+        if base then set[base] = true end
+    end
+    if set["Anime4K_Upscale_CNN_x2_M.glsl"] then
+'@
+    $newShaderSt = @'
+function shader_state()
+    local a4k, ajn = nil, nil
+    local qol_mode = mp.get_property("user-data/qol/shader-mode", nil)
+    if qol_mode == "crisp" then
+        a4k = "Anime4K Mode A (Crisp)"
+    elseif qol_mode == "soft" then
+        a4k = "Anime4K Mode B (Soft)"
+    end
+    local raw = mp.get_property_native("glsl-shaders", nil)
+    local parts = {}
+    if type(raw) == "table" then
+        parts = raw
+    elseif type(raw) == "string" and raw ~= "" then
+        for p in raw:gmatch("([^;,]+)") do parts[#parts + 1] = p end
+    end
+    local set = {}
+    for _, p in ipairs(parts) do
+        local base = tostring(p):match("^%s*(.-)%s*$"):match("([^/\\]+)$")
+        if base then set[base] = true end
+    end
+    if not a4k and set["Anime4K_Upscale_CNN_x2_M.glsl"] then
+'@
+    $oldSSNorm = $oldShaderSt.Replace("`r`n", "`n")
+    $newSSNorm = $newShaderSt.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldSSNorm)) {
+        $mxNorm = $mxNorm.Replace($oldSSNorm, $newSSNorm)
+    }
+
+    $oldShaderFb = @'
+    elseif next(set) ~= nil then
+        for base in pairs(set) do
+            if base:match("^Anime4K_") then
+                a4k = "Anime4K custom" -- partial Anime4K chain (other shaders stay unreported)
+                break
+            end
+        end
+    end
+'@
+    $newShaderFb = @'
+    elseif not a4k and next(set) ~= nil then
+        for base in pairs(set) do
+            if base:match("^Anime4K_") then
+                a4k = "Anime4K custom" -- partial Anime4K chain (other shaders stay unreported)
+                break
+            end
+        end
+    end
+'@
+    $oldSFNorm = $oldShaderFb.Replace("`r`n", "`n")
+    $newSFNorm = $newShaderFb.Replace("`r`n", "`n")
+    if ($mxNorm.Contains($oldSFNorm)) {
+        $mxNorm = $mxNorm.Replace($oldSFNorm, $newSFNorm)
+    }
+
     [System.IO.File]::WriteAllText($mxPath, $mxNorm, (New-Object System.Text.UTF8Encoding($false)))
 
     # 4. Copy mpv-notty configs, qol.lua, sub_helper.py & updater

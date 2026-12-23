@@ -9,7 +9,7 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **v1.2.0 — Cross-Platform Release:** First-class **Linux (Wayland & X11)** support alongside **Windows 10/11**, with **zero binaries in git**. Both installers fetch official upstream releases (`ModernX`, `thumbfast`, `autoload`, `Anime4K Fast`, plus `shinchiro` mpv & `mpv-menu-plugin` on Windows) and keep this repository 100% source-only.
+> **v1.3.0 — Live Menu State & Smart Subtitles:** ModernX's **`☰` menu** now renders live **ON/OFF pills**, **active radio dots**, and **submenu status badges** (`Subtitles`, `Anime4K`, `Preset`, `Speed`, `Picture`) right inside the menu, while online subtitle search adds **streaming-site title cleaning**, **in-player manual title & language overrides**, **instant auto-find on toggle**, and **resilient OpenSubtitles retries** — across both **Windows 10/11 & Linux (Wayland / X11)** with zero binaries in git.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI with Nocturne Coral theme" width="880" />
@@ -26,13 +26,13 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 ### UI & Menus
 - **Nocturne Coral Theme:** Matte obsidian panels, Cinema Coral (`#E85D4A`) seekbar & vertical volume bar, hover thumbnails, **72 language flags**, and animated toasts. *(3 extra palettes in [themes/README.md](themes/README.md).)*
-- **Dual Menus & Cross-Platform Dialogs:** Arrow-key navigable ModernX **`☰` menu** that never hijacks volume — paired with a native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`) on Windows, and right-click ModernX **`☰` menu** + native **`kdialog` / `zenity`** file pickers & **Wayland / X11 clipboard** (`wl-paste` / `xclip` / `xsel`) on Linux.
-- **Clean On-Screen Titles:** Strips scene/torrent tags automatically (both on-screen and in watch history).
+- **Live Menu Status Pills & Dual Menus:** Arrow-key navigable ModernX **`☰` menu** with live **`● ON` / `○ OFF` pills**, active radio dots (Audio Presets, Anime4K modes, Speed), and right-aligned submenu badges (`Subtitles`, `Anime4K`, `Preset`, `Speed`, `Picture`, live `sub-delay`) — paired with a native **Windows 11 dark-mode right-click menu** + C++ file dialogs (`mpv-menu-plugin`) on Windows, and right-click ModernX **`☰` menu** + native **`kdialog` / `zenity`** file pickers & **Wayland / X11 clipboard** (`wl-paste` / `xclip` / `xsel`) on Linux.
+- **Clean On-Screen Titles:** Automatically strips scene, torrent, and streaming-site tags (e.g. `Watch Free ... Full Movies Online HD`, `[YTS]`, `1080p`, `BluRay`) both on-screen and in watch history.
 
 ### Subtitles
 - **Smart Offline `Subs/` Detection:** Auto-loads subtitles from movie torrent `Subs/` folders, TV pack `Subs/<episode>/` subfolders, and single-movie folders (ranked by your `slang`, non-SDH first) without ever cross-matching different movies in shared `Videos` or `Downloads` folders.
-- **Keyless Online Search (`Ctrl+Shift+S`):** Exact 64-bit file-hash + title search across **35+ languages** (no API key or account). Optional auto-finder is **OFF by default** (zero unprompted network calls on local files).
-- **Persistent Memory & Reset:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` to shift, `Shift+Z` to reset to `0.0s`).
+- **Keyless Online Search (`Ctrl+Shift+S`):** Exact 64-bit file-hash + smart title & parent-folder fallback across **35+ languages** (no API key or account) with automatic retry/backoff and clear API-vs-no-match feedback. Includes **in-player custom title retry** and **on-the-fly language switching** (ISO codes or names like `spanish`, `hindi`, `japanese`). Optional auto-finder is **OFF by default** and searches immediately when toggled ON for a sub-less file.
+- **Persistent Memory & Reset:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` to shift, `Shift+Z` to reset to `0.0s`) with atomic JSON saves so preferences and history stay crash-safe.
 
 ### Playback & Web Streams
 - **Laptop & Desktop Ready:** `vo=gpu-next` + `d3d11` *(Windows)* / `vulkan` *(Linux)* + `hwdec=auto-safe`, smooth 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
@@ -41,7 +41,7 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 ### Tools & Maintenance
 - **Zero-Flicker Single Instance (Windows):** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) compiled locally via Windows' built-in `csc.exe`.
-- **Captures & Clips:** Series/season screenshot organizer (`s`) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`).
+- **Captures & Clips:** Series/season screenshot organizer (`s` / `Shift+S`, plus OSC screenshot button left-click with subs / right-click video-only) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`).
 - **Optional Discord Rich Presence (Windows):** Pure LuaJIT Windows IPC (**OFF by default**, zero background binaries or overhead).
 - **Safe Release Updater:** Checks `mpv-notty` releases *(and `shinchiro` mpv builds on Windows)* without interrupting playback; re-running `install.sh` *(Linux)* or `update-mpv.ps1` *(Windows)* backs up first and preserves your watch history, bookmarks, and preferences *(plus `mpv.conf` & `modernx.conf` on Windows)*.
 

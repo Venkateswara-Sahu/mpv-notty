@@ -4,9 +4,9 @@ Uses OpenSubtitles REST API (exact 64-bit file hash + smart title/episode fallba
 Requires only Python 3 standard library — ideal for portable / GitHub setups.
 
 Usage:
-  python sub_helper.py auto <video_path> [lang3]       (Windows)
-  python3 sub_helper.py auto <video_path> [lang3]      (Linux)
-  python sub_helper.py search <video_path> [lang3]
+  python sub_helper.py auto <video_path> [lang3]                    (Windows)
+  python3 sub_helper.py auto <video_path> [lang3]                   (Linux)
+  python sub_helper.py search <video_path> [lang3] [custom_query]
   python sub_helper.py download <index> <video_path>
 """
 import gzip
@@ -16,6 +16,8 @@ import re
 import struct
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -38,40 +40,40 @@ else:
 
 # Map ISO-639-1 / ISO-639-2T / regional codes -> OpenSubtitles sublanguageid (ISO-639-2B)
 LANG_MAP = {
-    "en": "eng", "eng": "eng",
-    "es": "spa", "spa": "spa", "es-es": "spa", "es-419": "spl", "es-la": "spl", "spl": "spl",
-    "hi": "hin", "hin": "hin",
-    "fr": "fre", "fra": "fre", "fre": "fre",
-    "de": "ger", "deu": "ger", "ger": "ger",
-    "pt": "por", "por": "por", "pt-br": "pob", "pob": "pob",
-    "it": "ita", "ita": "ita",
-    "ja": "jpn", "jp": "jpn", "jpn": "jpn",
-    "ko": "kor", "kr": "kor", "kor": "kor",
-    "zh": "chi", "zho": "chi", "chi": "chi", "zh-cn": "chi", "zh-tw": "zht", "zht": "zht",
-    "ar": "ara", "ara": "ara",
-    "ru": "rus", "rus": "rus",
-    "tr": "tur", "tur": "tur",
-    "pl": "pol", "pol": "pol",
-    "nl": "dut", "nld": "dut", "dut": "dut",
-    "id": "ind", "ind": "ind",
-    "vi": "vie", "vie": "vie",
-    "th": "tha", "tha": "tha",
-    "sv": "swe", "swe": "swe",
-    "uk": "ukr", "ukr": "ukr",
-    "ro": "rum", "ron": "rum", "rum": "rum",
-    "cs": "cze", "ces": "cze", "cze": "cze",
-    "el": "gre", "ell": "gre", "gre": "gre",
-    "he": "heb", "heb": "heb",
-    "hu": "hun", "hun": "hun",
-    "fi": "fin", "fin": "fin",
-    "no": "nor", "nb": "nor", "nor": "nor",
-    "da": "dan", "dan": "dan",
-    "bn": "ben", "ben": "ben",
-    "ta": "tam", "tam": "tam",
-    "te": "tel", "tel": "tel",
-    "ur": "urd", "urd": "urd",
-    "ms": "may", "msa": "may", "may": "may",
-    "fa": "per", "fas": "per", "per": "per",
+    "en": "eng", "eng": "eng", "english": "eng",
+    "es": "spa", "spa": "spa", "spanish": "spa", "es-es": "spa", "es-419": "spl", "es-la": "spl", "spl": "spl", "latino": "spl",
+    "hi": "hin", "hin": "hin", "hindi": "hin",
+    "fr": "fre", "fra": "fre", "fre": "fre", "french": "fre",
+    "de": "ger", "deu": "ger", "ger": "ger", "german": "ger",
+    "pt": "por", "por": "por", "portuguese": "por", "pt-br": "pob", "pob": "pob", "brazilian": "pob",
+    "it": "ita", "ita": "ita", "italian": "ita",
+    "ja": "jpn", "jp": "jpn", "jpn": "jpn", "japanese": "jpn",
+    "ko": "kor", "kr": "kor", "kor": "kor", "korean": "kor",
+    "zh": "chi", "zho": "chi", "chi": "chi", "chinese": "chi", "zh-cn": "chi", "zh-tw": "zht", "zht": "zht",
+    "ar": "ara", "ara": "ara", "arabic": "ara",
+    "ru": "rus", "rus": "rus", "russian": "rus",
+    "tr": "tur", "tur": "tur", "turkish": "tur",
+    "pl": "pol", "pol": "pol", "polish": "pol",
+    "nl": "dut", "nld": "dut", "dut": "dut", "dutch": "dut",
+    "id": "ind", "ind": "ind", "indonesian": "ind",
+    "vi": "vie", "vie": "vie", "vietnamese": "vie",
+    "th": "tha", "tha": "tha", "thai": "tha",
+    "sv": "swe", "swe": "swe", "swedish": "swe",
+    "uk": "ukr", "ukr": "ukr", "ukrainian": "ukr",
+    "ro": "rum", "ron": "rum", "rum": "rum", "romanian": "rum",
+    "cs": "cze", "ces": "cze", "cze": "cze", "czech": "cze",
+    "el": "gre", "ell": "gre", "gre": "gre", "greek": "gre",
+    "he": "heb", "heb": "heb", "hebrew": "heb",
+    "hu": "hun", "hun": "hun", "hungarian": "hun",
+    "fi": "fin", "fin": "fin", "finnish": "fin",
+    "no": "nor", "nb": "nor", "nor": "nor", "norwegian": "nor",
+    "da": "dan", "dan": "dan", "danish": "dan",
+    "bn": "ben", "ben": "ben", "bengali": "ben",
+    "ta": "tam", "tam": "tam", "tamil": "tam",
+    "te": "tel", "tel": "tel", "telugu": "tel",
+    "ur": "urd", "urd": "urd", "urdu": "urd",
+    "ms": "may", "msa": "may", "may": "may", "malay": "may",
+    "fa": "per", "fas": "per", "per": "per", "persian": "per", "farsi": "per",
 }
 
 
@@ -92,14 +94,37 @@ def emit(obj):
     print(json.dumps(obj, ensure_ascii=False))
 
 
-def http_get(url: str, timeout: int = 12) -> bytes:
+def _is_retryable_http_error(exc: Exception) -> bool:
     if requests is not None:
-        resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-        resp.raise_for_status()
-        return resp.content
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        if isinstance(exc, requests.HTTPError) and exc.response is not None:
+            return exc.response.status_code in (429, 500, 502, 503, 504)
+        if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+            return True
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code in (429, 500, 502, 503, 504)
+    if isinstance(exc, (urllib.error.URLError, TimeoutError)):
+        return True
+    return False
+
+
+def http_get(url: str, timeout: int = 12, retries: int = 2) -> bytes:
+    last_exc = None
+    for attempt in range(retries + 1):
+        try:
+            if requests is not None:
+                resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+                resp.raise_for_status()
+                return resp.content
+            req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_exc = exc
+            if attempt < retries and _is_retryable_http_error(exc):
+                time.sleep(0.8 * (attempt + 1))
+                continue
+            raise
+    raise last_exc
 
 
 def compute_os_hash(filepath: Path):
@@ -124,9 +149,38 @@ def compute_os_hash(filepath: Path):
         return None, None
 
 
-def parse_media_name(filename: str):
+GENERIC_FOLDERS = {
+    "downloads", "videos", "desktop", "documents", "movies", "anime",
+    "shows", "tv", "series", "media", "temp", "tmp", "home",
+}
+
+
+def format_http_error(exc: Exception) -> str:
+    msg = str(exc)
+    if requests is not None and isinstance(exc, requests.HTTPError) and exc.response is not None:
+        code = exc.response.status_code
+        if code == 429:
+            return "OpenSubtitles rate limit (HTTP 429)"
+        if code >= 500:
+            return f"OpenSubtitles server error (HTTP {code})"
+        return f"OpenSubtitles HTTP {code}"
+    if isinstance(exc, urllib.error.HTTPError):
+        if exc.code == 429:
+            return "OpenSubtitles rate limit (HTTP 429)"
+        if exc.code >= 500:
+            return f"OpenSubtitles server error (HTTP {exc.code})"
+        return f"OpenSubtitles HTTP {exc.code}"
+    low = msg.lower()
+    if "timed out" in low or "timeout" in low:
+        return "OpenSubtitles timed out"
+    if "name or service not known" in low or "getaddrinfo" in low or "temporary failure" in low:
+        return "No internet connection (DNS failed)"
+    return msg[:80] or "Network error"
+
+
+def parse_media_name(filename: str, is_path: bool = True):
     """Extract clean query, optional year, season, episode, and release tokens."""
-    stem = Path(filename).stem
+    stem = Path(filename).stem if is_path else filename.strip()
     raw_lower = stem.lower()
 
     # Release tags for scoring match quality
@@ -138,7 +192,25 @@ def parse_media_name(filename: str):
 
     # Strip bracketed group tags like [SubsPlease] or [YTS.MX]
     clean = re.sub(r"\[[^\]]*\]", " ", stem)
+    # Strip leading/trailing website domain tags like "www.Site.to - "
+    clean = re.sub(
+        r"^(?:www\.)?[A-Za-z0-9-]+\.(?:com|net|org|to|cc|gg|bz|mx|tv|me|io|xyz|club|site|pro|hd)\b[\s\-–—_]*",
+        "", clean, flags=re.IGNORECASE,
+    )
+    clean = re.sub(
+        r"[\s\-–—_]+(?:www\.)?[A-Za-z0-9-]+\.(?:com|net|org|to|cc|gg|bz|mx|tv|me|io|xyz|club|site|pro|hd)$",
+        "", clean, flags=re.IGNORECASE,
+    )
     clean = re.sub(r"[._]+", " ", clean)
+    clean = re.sub(r"\s+", " ", clean).strip()
+
+    # Strip common streaming-site leading prefixes (word-bounded so real titles like "Watchmen" / "Free Guy" stay intact)
+    clean = re.sub(
+        r"^(?:(?:watch|stream|download)(?:\s+(?:free|online|full|hd|movies?|episodes?))*|"
+        r"free\s+(?:watch|stream|download|online|movies?)|"
+        r"full\s+movies?(?:\s+online)?)\b[\s:–—-]+",
+        "", clean, flags=re.IGNORECASE,
+    )
 
     season, episode, year = None, None, None
 
@@ -160,28 +232,54 @@ def parse_media_name(filename: str):
                 episode = int(m.group(1))
                 clean = clean[:m.start()]
 
-    # Year (1920..2039)
-    ym = re.search(r"\b((?:19|20)\d{2})\b", clean)
+    # Year (1920..2039), including optional surrounding parentheses like "(2021)"
+    ym = re.search(r"\(?\b((?:19|20)\d{2})\b\)?", clean)
     if ym:
         year = ym.group(1)
         clean = clean[:ym.start()]
 
-    # Cut off remaining codec/quality garbage
+    # Cut off remaining codec/quality and streaming-site garbage
     clean = re.sub(
         r"\b(2160p|1080p|720p|480p|bluray|bdrip|brrip|webrip|web[\s-]?dl|hdtv|remux|"
-        r"10bit|8bit|x264|x265|h[\s.]?264|h[\s.]?265|hevc|av1|ddp|aac|dts|truehd|atmos|hdr|dv)\b.*$",
-        "", clean, flags=re.IGNORECASE
+        r"10bit|8bit|x264|x265|h[\s.]?264|h[\s.]?265|hevc|av1|ddp|aac|dts|truehd|atmos|hdr|dv|"
+        r"full\s+movies?|movies?\s+online|watch\s+online|watch\s+free|online\s+free|free\s+online|"
+        r"free\s+hd|full\s+hd|hd\s+online|online\s+hd|free\s+streaming|stream\s+online|free\s+download|"
+        r"english\s+sub(?:titled|s)?|eng\s+sub(?:s)?|hindi\s+dubbed|dual\s+audio)\b.*$",
+        "", clean, flags=re.IGNORECASE,
     )
     clean = re.sub(r"\([^)]*\)", " ", clean)
-    clean = re.sub(r"\s+", " ", clean).strip(" -_")
+    clean = re.sub(r"\s+", " ", clean).strip(" -_–—")
+
+    # Trim trailing standalone rip/streaming tags (loop so e.g. "... Online HD" strips both)
+    while True:
+        trimmed = re.sub(
+            r"[\s\-–—]+\b(?:online|hd|fhd|uhd|cam|hdcam|hdts|telesync|dvdrip|dvdscr|screener)\b$",
+            "", clean, flags=re.IGNORECASE,
+        ).strip(" -_–—")
+        if trimmed == clean or not trimmed:
+            break
+        clean = trimmed
+
     if not clean:
         clean = stem
     return clean, year, season, episode, tags
 
 
-def search_opensubtitles(video_path: str, lang3: str = "eng"):
+def search_opensubtitles(video_path: str, lang3: str = "eng", custom_query: str = None):
     vp = Path(video_path)
     results_map = {}
+    any_success = False
+    last_error = None
+
+    def fetch_and_add(url: str, hash_matched: bool = False):
+        nonlocal any_success, last_error
+        try:
+            raw = http_get(url)
+            data = json.loads(raw.decode("utf-8", errors="replace"))
+            any_success = True
+            add_items(data, hash_matched=hash_matched)
+        except Exception as exc:
+            last_error = format_http_error(exc)
 
     def add_items(raw_items, hash_matched=False):
         if not isinstance(raw_items, list):
@@ -202,43 +300,55 @@ def search_opensubtitles(video_path: str, lang3: str = "eng"):
             elif hash_matched:
                 results_map[sid]["_hash_match"] = True
 
-    # 1. Exact file hash search (best possible sync)
-    if vp.exists():
-        fhash, fsize = compute_os_hash(vp)
-        if fhash and fsize:
-            try:
+    def query_by_parsed(title, year, season, episode):
+        parts = []
+        if episode is not None:
+            parts.append(f"episode-{episode}")
+        q = title
+        if year and season is None and episode is None:
+            q = f"{title} {year}"
+        parts.append("query-" + urllib.parse.quote_plus(q.lower()))
+        if season is not None:
+            parts.append(f"season-{season}")
+        parts.append(f"sublanguageid-{lang3}")
+        # OpenSubtitles REST expects path segments sorted alphabetically
+        parts.sort()
+        fetch_and_add(f"{API_BASE}/" + "/".join(parts), hash_matched=False)
+
+        # Retry without year if nothing found
+        if not results_map and year:
+            parts_no_yr = [p for p in parts if not p.startswith("query-")]
+            parts_no_yr.append("query-" + urllib.parse.quote_plus(title.lower()))
+            parts_no_yr.sort()
+            fetch_and_add(f"{API_BASE}/" + "/".join(parts_no_yr), hash_matched=False)
+        return q
+
+    if custom_query and custom_query.strip():
+        title, year, season, episode, tags = parse_media_name(custom_query.strip(), is_path=False)
+        used_query = query_by_parsed(title, year, season, episode)
+    else:
+        # 1. Exact file hash search (best possible sync)
+        if vp.exists():
+            fhash, fsize = compute_os_hash(vp)
+            if fhash and fsize:
                 url = f"{API_BASE}/moviebytesize-{fsize}/moviehash-{fhash}/sublanguageid-{lang3}"
-                add_items(json.loads(http_get(url).decode("utf-8", errors="replace")), hash_matched=True)
-            except Exception:
-                pass
+                fetch_and_add(url, hash_matched=True)
 
-    # 2. Parsed title (+ season/episode) query search
-    title, year, season, episode, tags = parse_media_name(vp.name)
-    parts = []
-    if episode is not None:
-        parts.append(f"episode-{episode}")
-    q = title
-    if year and season is None and episode is None:
-        q = f"{title} {year}"
-    parts.append("query-" + urllib.parse.quote_plus(q.lower()))
-    if season is not None:
-        parts.append(f"season-{season}")
-    parts.append(f"sublanguageid-{lang3}")
-    # OpenSubtitles REST expects path segments sorted alphabetically
-    parts.sort()
-    try:
-        url = f"{API_BASE}/" + "/".join(parts)
-        add_items(json.loads(http_get(url).decode("utf-8", errors="replace")), hash_matched=False)
-    except Exception:
-        pass
+        # 2. Parsed title (+ season/episode) query search
+        title, year, season, episode, tags = parse_media_name(vp.name, is_path=True)
+        used_query = query_by_parsed(title, year, season, episode)
 
-    # Retry without year if nothing found
-    if not results_map and year:
-        try:
-            url = f"{API_BASE}/query-{urllib.parse.quote_plus(title.lower())}/sublanguageid-{lang3}"
-            add_items(json.loads(http_get(url).decode("utf-8", errors="replace")), hash_matched=False)
-        except Exception:
-            pass
+        # 3. Fallback to parent folder name if file search came up empty (e.g. "Movie (2016)/video.mp4")
+        if not results_map and vp.parent and vp.parent.name:
+            p_name = vp.parent.name
+            if p_name.lower() not in GENERIC_FOLDERS and p_name.lower() != Path.home().name.lower():
+                p_title, p_year, p_season, p_ep, p_tags = parse_media_name(p_name, is_path=False)
+                if p_title and p_title.lower() != title.lower():
+                    tags |= p_tags
+                    year = year or p_year
+                    query_by_parsed(p_title, p_year, p_season, p_ep)
+                    if results_map:
+                        used_query = f"{p_title} {p_year}".strip() if p_year else p_title
 
     # Score & rank
     ranked = []
@@ -277,7 +387,8 @@ def search_opensubtitles(video_path: str, lang3: str = "eng"):
         })
 
     ranked.sort(key=lambda x: (x["score"], x["downloads"]), reverse=True)
-    return ranked[:15]
+    api_error = None if (ranked or any_success) else (last_error or "OpenSubtitles unreachable")
+    return ranked[:15], used_query, api_error
 
 
 def download_and_save(item: dict, video_path: str, lang3: str) -> str:
@@ -307,14 +418,20 @@ def download_and_save(item: dict, video_path: str, lang3: str) -> str:
     return str(fallback)
 
 
-def cmd_search(video_path: str, lang_arg: str = "eng"):
+def cmd_search(video_path: str, lang_arg: str = "eng", custom_query: str = None):
     langs = resolve_langs(lang_arg)
-    items, used_lang = [], langs[0]
+    items, used_lang, used_query, api_error = [], langs[0], "", None
     for code in langs:
-        items = search_opensubtitles(video_path, code)
+        items, q, err = search_opensubtitles(video_path, code, custom_query=custom_query)
+        used_query = q or used_query
+        api_error = err
         if items:
             used_lang = code
+            api_error = None
             break
+    if not items and api_error:
+        emit({"ok": False, "error": api_error, "api_error": True, "query": used_query})
+        return
     SEARCH_CACHE.write_text(
         json.dumps({"video_path": video_path, "lang3": used_lang, "items": items}, ensure_ascii=False),
         encoding="utf-8",
@@ -322,6 +439,7 @@ def cmd_search(video_path: str, lang_arg: str = "eng"):
     emit({
         "ok": True,
         "lang": used_lang,
+        "query": used_query,
         "count": len(items),
         "results": [{"index": i, "label": it["label"], "hash_match": it["hash_match"]} for i, it in enumerate(items)],
     })
@@ -342,14 +460,20 @@ def cmd_download(index: int, video_path: str):
 
 def cmd_auto(video_path: str, lang_arg: str = "eng"):
     langs = resolve_langs(lang_arg)
-    items, used_lang = [], langs[0]
+    items, used_lang, used_query, api_error = [], langs[0], "", None
     for code in langs:
-        items = search_opensubtitles(video_path, code)
+        items, q, err = search_opensubtitles(video_path, code)
+        used_query = q or used_query
+        api_error = err
         if items:
             used_lang = code
+            api_error = None
             break
     if not items:
-        emit({"ok": False, "error": "No matching subtitles found"})
+        if api_error:
+            emit({"ok": False, "error": api_error, "api_error": True, "query": used_query})
+        else:
+            emit({"ok": False, "error": f'No subtitles found for "{used_query}"', "query": used_query})
         return
     last_err = "Download failed"
     for it in items[:4]:
@@ -358,6 +482,7 @@ def cmd_auto(video_path: str, lang_arg: str = "eng"):
             emit({
                 "ok": True,
                 "lang": used_lang,
+                "query": used_query,
                 "path": saved,
                 "name": Path(saved).name,
                 "hash_match": it["hash_match"],
@@ -366,7 +491,7 @@ def cmd_auto(video_path: str, lang_arg: str = "eng"):
             return
         except Exception as e:
             last_err = str(e)
-    emit({"ok": False, "error": last_err})
+    emit({"ok": False, "error": last_err, "query": used_query})
 
 
 if __name__ == "__main__":
@@ -376,7 +501,11 @@ if __name__ == "__main__":
             sys.exit(1)
         action = sys.argv[1]
         if action == "search":
-            cmd_search(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "eng")
+            cmd_search(
+                sys.argv[2],
+                sys.argv[3] if len(sys.argv) > 3 else "eng",
+                sys.argv[4] if len(sys.argv) > 4 else None,
+            )
         elif action == "auto":
             cmd_auto(sys.argv[2], sys.argv[3] if len(sys.argv) > 3 else "eng")
         elif action == "download":

@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "1.2.1"
+local NOTTY_VERSION = "1.3.0"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -85,10 +85,25 @@ end
 local function write_json_file(path, tbl)
     local json = utils.format_json(tbl)
     if not json then return end
-    local f = io.open(path, "wb")
-    if not f then return end
-    f:write(json)
-    f:close()
+    local tmp = path .. ".tmp"
+    local f = io.open(tmp, "wb")
+    if f then
+        local ok_w = f:write(json)
+        f:flush()
+        f:close()
+        if ok_w then
+            if os.rename(tmp, path) then return end
+            if is_windows then
+                os.remove(path)
+                if os.rename(tmp, path) then return end
+            end
+        end
+        os.remove(tmp)
+    end
+    local fb = io.open(path, "wb")
+    if not fb then return end
+    fb:write(json)
+    fb:close()
 end
 
 do
@@ -398,6 +413,7 @@ if not is_windows then
             { "zenity", "--file-selection", "--title=Load Subtitle File", zenity_start_arg(start_dir), "--file-filter=" .. SUB_ZENITY, "--file-filter=All Files | *" },
         }, function(path)
             mp.commandv("sub-add", path, "select")
+            mp.set_property_bool("sub-visibility", true)
             local _, fname = utils.split_path(path)
             toast("success", "qol-sub", "Loaded subtitle: " .. short_filename(fname or path, 44), 2.6)
         end)
@@ -756,10 +772,17 @@ do
         end
     end
 
-    -- Keep menu checkmark synced if [4K-Safe] auto-profile clears glsl-shaders
+    -- Keep menu state synced if [4K-Safe] auto-profile clears or restores glsl-shaders
     mp.observe_property("glsl-shaders", "native", function(_, list)
         if not list or #list == 0 then
             mp.set_property("user-data/qol/shader-mode", "off")
+            return
+        end
+        local joined = table.concat(list, is_windows and ";" or ":")
+        if joined:find("Anime4K_Restore_CNN_Soft_M.glsl", 1, true) then
+            mp.set_property("user-data/qol/shader-mode", "soft")
+        elseif joined:find("Anime4K_Restore_CNN_M.glsl", 1, true) then
+            mp.set_property("user-data/qol/shader-mode", "crisp")
         end
     end)
 
@@ -1353,6 +1376,68 @@ end
 -- =============================================================================
 -- 12. Clean On-Screen Movie / Anime Titles (strips scene/torrent tags)
 -- =============================================================================
+local function strip_streaming_junk(s)
+    if not s or s == "" then return s end
+    local lower = s:lower()
+    -- Strip common streaming-site prefixes (word-bounded so "Watchmen" / "Free Guy" stay intact)
+    local prefixes = {
+        "watch free ", "watch online ", "watch full ", "watch ",
+        "stream free ", "stream online ", "stream ",
+        "download free ", "download ",
+        "free watch ", "free online ", "free download ",
+        "full movie online ", "full movies online ", "full movie ", "full movies ",
+    }
+    local changed = true
+    while changed do
+        changed = false
+        lower = s:lower()
+        for _, p in ipairs(prefixes) do
+            if lower:sub(1, #p) == p and #s > #p + 1 then
+                s = s:sub(#p + 1):gsub("^[%s:–—%-]+", "")
+                changed = true
+                break
+            end
+        end
+    end
+
+    -- Cut trailing streaming-site spam phrases
+    lower = s:lower()
+    local cut = nil
+    for _, tok in ipairs({
+        " full movies", " full movie", " movies online", " movie online",
+        " watch online", " watch free", " online free", " free online",
+        " free hd", " full hd", " hd online", " online hd",
+        " free streaming", " stream online", " free download",
+        " english sub", " eng sub", " hindi dubbed", " dual audio",
+    }) do
+        local pos = lower:find(tok, 1, true)
+        if pos and (not cut or pos < cut) then cut = pos end
+    end
+    if cut and cut > 2 then
+        s = s:sub(1, cut - 1)
+    end
+
+    -- Trim trailing standalone streaming/rip tags
+    local tail_tags = {
+        " online", " hd", " fhd", " uhd", " cam", " hdcam", " hdts",
+        " telesync", " dvdrip", " dvdscr", " screener",
+    }
+    changed = true
+    while changed do
+        changed = false
+        s = s:gsub("[%s%-–—]+$", "")
+        lower = s:lower()
+        for _, t in ipairs(tail_tags) do
+            if #s > #t + 1 and lower:sub(-#t) == t then
+                s = s:sub(1, #s - #t)
+                changed = true
+                break
+            end
+        end
+    end
+    return s:gsub("%s+", " "):gsub("^%s+", ""):gsub("[%s%-–—]+$", "")
+end
+
 local function format_pretty_title(filename)
     if not filename or filename == "" then return nil end
     local s = filename:gsub("%.[^%.]+$", "")
@@ -1361,6 +1446,7 @@ local function format_pretty_title(filename)
     -- Replace dots/underscores with spaces
     s = s:gsub("[_%.]+", " ")
     s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    s = strip_streaming_junk(s)
 
     -- TV/Anime S01E04 pattern
     local before, sn, ep = s:match("^(.-)%s+[Ss](%d%d?)[%s%-]*[Ee](%d%d%d?)%f[%A]")
@@ -1560,14 +1646,19 @@ do
                 return
             end
             if not parsed.ok then
-                callback(nil, parsed.error or "No subtitles found")
+                callback(parsed, parsed.error or "No subtitles found")
                 return
             end
             callback(parsed, nil)
         end)
     end
 
+    local search_lang_override = nil
+
     local function get_preferred_sub_langs()
+        if search_lang_override and search_lang_override ~= "" then
+            return search_lang_override
+        end
         local slang = mp.get_property_native("slang")
         if type(slang) == "table" and #slang > 0 then
             return table.concat(slang, ",")
@@ -1575,7 +1666,42 @@ do
         return "eng"
     end
 
-    local function search_subtitles_interactive()
+    local search_subtitles_interactive
+
+    local function prompt_custom_sub_search(default_query, prompt_label)
+        mp_input.get({
+            prompt = prompt_label or "Search subtitles for: ",
+            default_text = default_query or "",
+            submit = function(text)
+                mp_input.terminate()
+                local q = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                if q ~= "" then
+                    search_subtitles_interactive(q)
+                end
+            end,
+        })
+    end
+
+    local function prompt_sub_language(current_query)
+        mp_input.get({
+            prompt = "Subtitle language (e.g. eng, spa, hin, jpn — blank for default): ",
+            default_text = search_lang_override or "",
+            submit = function(text)
+                mp_input.terminate()
+                local lang = (text or ""):gsub("^%s+", ""):gsub("%s+$", "")
+                if lang == "" then
+                    search_lang_override = nil
+                    toast("info", "qol-subdl", "Subtitle search language: Default (" .. get_preferred_sub_langs() .. ")", 2.4)
+                else
+                    search_lang_override = lang
+                    toast("info", "qol-subdl", "Subtitle search language: " .. lang, 2.4)
+                end
+                search_subtitles_interactive(current_query)
+            end,
+        })
+    end
+
+    search_subtitles_interactive = function(custom_query)
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then
             toast("warn", "qol-subdl", "Subtitle search works on local video files", 2.8)
@@ -1585,23 +1711,59 @@ do
         local vid = normalize_path(raw)
         local langs = get_preferred_sub_langs()
         searching = true
-        toast("info", "qol-subdl", "Searching online subtitles...", 8.0)
+        if custom_query and custom_query ~= "" then
+            toast("info", "qol-subdl", 'Searching subtitles (' .. langs .. ') for "' .. short_text(custom_query, 28) .. '"...', 8.0)
+        else
+            toast("info", "qol-subdl", "Searching online subtitles (" .. langs .. ")...", 8.0)
+        end
 
-        run_sub_helper({ "search", vid, langs }, function(data, err)
+        local helper_args = { "search", vid, langs }
+        if custom_query and custom_query ~= "" then
+            helper_args[#helper_args + 1] = custom_query
+        end
+
+        run_sub_helper(helper_args, function(data, err)
             searching = false
-            if err or not data or not data.results or #data.results == 0 then
-                toast("warn", "qol-subdl", err or "No matching subtitles found", 3.2)
+            if err then
+                local is_api_err = type(data) == "table" and data.api_error
+                toast(is_api_err and "error" or "warn", "qol-subdl", err, 3.8)
+                return
+            end
+            if not data or not data.results or #data.results == 0 then
+                local q = (data and data.query and data.query ~= "") and data.query or (custom_query or "")
+                mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
+                toast("warn", "qol-subdl",
+                    q ~= "" and ('No ' .. langs .. ' matches for "' .. short_text(q, 28) .. '" — type title to retry')
+                    or "No matching subtitles found — type title to retry", 3.5)
+                prompt_custom_sub_search(q, "No match — enter movie/show title: ")
                 return
             end
             local labels = {}
             for _, r in ipairs(data.results) do
                 labels[#labels + 1] = r.label
             end
+            local custom_title_idx = #labels + 1
+            labels[custom_title_idx] = "Search with a different title..."
+            local change_lang_idx = #labels + 1
+            labels[change_lang_idx] = "Change search language (current: " .. (data.lang or langs) .. ")..."
             mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
             mp_input.select({
-                prompt = "Select Subtitle to Download:",
+                prompt = (data.query and data.query ~= "")
+                    and ('Subtitles [' .. (data.lang or langs) .. '] for "' .. short_text(data.query, 28) .. '":')
+                    or "Select Subtitle to Download:",
                 items = labels,
                 submit = function(idx)
+                    if idx == custom_title_idx then
+                        mp.add_timeout(0.05, function()
+                            prompt_custom_sub_search(data.query or custom_query or "", "Search subtitles for: ")
+                        end)
+                        return
+                    elseif idx == change_lang_idx then
+                        mp.add_timeout(0.05, function()
+                            prompt_sub_language(custom_query)
+                        end)
+                        return
+                    end
                     local picked = data.results[idx]
                     if not picked then return end
                     toast("info", "qol-subdl", "Downloading subtitle...", 8.0)
@@ -1611,6 +1773,7 @@ do
                             return
                         end
                         mp.commandv("sub-add", dl.path, "select")
+                        mp.set_property_bool("sub-visibility", true)
                         toast("success", "qol-subdl", "Subtitle loaded: " .. short_filename(dl.name or "saved", 44), 3.2)
                     end)
                 end,
@@ -1787,13 +1950,47 @@ do
         return true
     end
 
+    local function run_online_auto_find(vid, force_recheck)
+        local cur = normalize_path(mp.get_property("path") or "")
+        if not vid or cur ~= vid or has_any_subtitle() then return end
+        if not force_recheck and auto_checked_paths[vid] then return end
+        if auto_checked_count >= 200 then
+            auto_checked_paths = {}
+            auto_checked_count = 0
+        end
+        if not auto_checked_paths[vid] then
+            auto_checked_paths[vid] = true
+            auto_checked_count = auto_checked_count + 1
+        end
+        toast("info", "qol-subdl", "No subtitles found — searching online...", 6.0)
+        run_sub_helper({ "auto", vid, get_preferred_sub_langs() }, function(dl, err)
+            if normalize_path(mp.get_property("path") or "") ~= vid then return end
+            if err or not dl or not dl.path then
+                local is_api_err = type(dl) == "table" and dl.api_error
+                if is_api_err then
+                    toast("error", "qol-subdl", err or "OpenSubtitles unreachable", 4.0)
+                else
+                    local q = type(dl) == "table" and dl.query or nil
+                    toast("warn", "qol-subdl",
+                        (q and q ~= "") and ('No online subs for "' .. short_text(q, 28) .. '" (Ctrl+Shift+S)')
+                        or "No online subtitles found automatically (try Ctrl+Shift+S)", 3.8)
+                end
+                return
+            end
+            mp.commandv("sub-add", dl.path, "select")
+            mp.set_property_bool("sub-visibility", true)
+            local tag = dl.hash_match and " (Exact Sync)" or ""
+            toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. short_filename(dl.name or "saved", 38), 3.5)
+        end, true)
+    end
+
     mp.register_event("file-loaded", function()
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then return end
         local vid = normalize_path(raw)
         if not vid then return end
 
-        -- Step 1 (0.4s): Check local torrent Subs\ folders offline (works even when auto_find_subs is OFF)
+        -- Step 1 (0.4s): Check local torrent Subs/ folders offline (works even when auto_find_subs is OFF)
         mp.add_timeout(0.4, function()
             local cur = normalize_path(mp.get_property("path") or "")
             if cur ~= vid or has_any_subtitle() then return end
@@ -1803,35 +2000,31 @@ do
         -- Step 2 (1.2s): Only if STILL no subtitles and user opted into Auto-Find, search online
         if not prefs.auto_find_subs or auto_checked_paths[vid] then return end
         mp.add_timeout(1.2, function()
-            local cur = normalize_path(mp.get_property("path") or "")
-            if cur ~= vid or has_any_subtitle() or auto_checked_paths[vid] then return end
-            if auto_checked_count >= 200 then
-                auto_checked_paths = {}
-                auto_checked_count = 0
-            end
-            auto_checked_paths[vid] = true
-            auto_checked_count = auto_checked_count + 1
-            toast("info", "qol-subdl", "No subtitles found — searching online...", 6.0)
-            run_sub_helper({ "auto", vid, get_preferred_sub_langs() }, function(dl, err)
-                if normalize_path(mp.get_property("path") or "") ~= vid then return end
-                if err or not dl or not dl.path then
-                    toast("warn", "qol-subdl", "No online subtitles found automatically (try Ctrl+Shift+S)", 3.5)
-                    return
-                end
-                mp.commandv("sub-add", dl.path, "select")
-                local tag = dl.hash_match and " (Exact Sync)" or ""
-                toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. short_filename(dl.name or "saved", 38), 3.5)
-            end, true)
+            run_online_auto_find(vid, false)
         end)
     end)
 
-    mp.add_key_binding(nil, "sub-search", search_subtitles_interactive)
+    mp.add_key_binding(nil, "sub-search", function() search_subtitles_interactive() end)
     mp.add_key_binding(nil, "toggle-auto-sub", function()
         prefs.auto_find_subs = not prefs.auto_find_subs
         save_prefs()
         mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
         toast(prefs.auto_find_subs and "success" or "info", "qol-subdl",
             "Auto-Find Missing Subtitles: " .. (prefs.auto_find_subs and "ON" or "OFF"), 2.4)
+        -- If toggled ON while a local file with no subtitles is already open, run a search right away
+        if prefs.auto_find_subs and not mp.get_property_bool("idle-active", true) and not has_any_subtitle() then
+            local raw = mp.get_property("path") or ""
+            if raw ~= "" and not raw:match("^[%a%+%-%.]+://") then
+                local vid = normalize_path(raw)
+                if vid then
+                    mp.add_timeout(0.35, function()
+                        if prefs.auto_find_subs and not has_any_subtitle() then
+                            run_online_auto_find(vid, true)
+                        end
+                    end)
+                end
+            end
+        end
     end)
 end
 

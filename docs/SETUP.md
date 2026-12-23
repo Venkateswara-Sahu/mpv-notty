@@ -55,7 +55,7 @@ cd mpv-notty
   - `--theme coral|amber|cyan|silver`
 
 #### Linux vs. Windows Differences
-- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`.
+- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) with live ON/OFF pills, active radio dots, and submenu status badges plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`. *(Windows users get these live indicators inside the ModernX `☰` menu too, alongside the native Win11 menu.)*
 - **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
 - **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, `/tmp/mpv-single.sock`, and auto-detected system sans-serif fonts (`Inter`, `Noto Sans`, `DejaVu Sans`, or `Liberation Sans`).
 - **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and re-run `./installer/install.sh` to update `mpv-notty`.
@@ -111,7 +111,7 @@ Examples:
 - **Hindi subtitles (with English fallback):** `slang=hi,en`
 - **French subtitles:** `slang=fr,en`
 
-Embedded MKV track selection, local torrent `Subs/` / `Subtitles/` folder auto-loading, **and** the online subtitle finder (`sub_helper.py`) all follow `slang` in priority order across 35+ languages.
+Embedded MKV track selection, local torrent `Subs/` / `Subtitles/` folder auto-loading, **and** the online subtitle finder (`sub_helper.py`) all follow `slang` in priority order across 35+ languages. You can also override the online search language on the fly inside **`Ctrl+Shift+S`** via **Change search language...** (accepts ISO codes like `spa`/`hin`/`jpn` or full names like `spanish`/`hindi`/`japanese`), or retry with a custom title if a file has an unusual name.
 
 ---
 
