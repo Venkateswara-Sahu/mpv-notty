@@ -1,6 +1,7 @@
 # mpv-notty
 
 [![Release](https://img.shields.io/github/v/release/Venkateswara-Sahu/mpv-notty?style=flat-square&color=E85D4A)](https://github.com/Venkateswara-Sahu/mpv-notty/releases/latest)
+[![CI](https://img.shields.io/github/actions/workflow/status/Venkateswara-Sahu/mpv-notty/ci.yml?style=flat-square&label=CI)](https://github.com/Venkateswara-Sahu/mpv-notty/actions/workflows/ci.yml)
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20%7C%20Linux-1f6feb?style=flat-square)](docs/SETUP.md)
 [![Zero Binaries](https://img.shields.io/badge/Zero%20Binaries-Source%20Only-2ea043?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/github/license/Venkateswara-Sahu/mpv-notty?style=flat-square)](LICENSE)
@@ -9,7 +10,7 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **v1.3.0 — Live Menu State & Smart Subtitles:** ModernX's **`☰` menu** now renders live **ON/OFF pills**, **active radio dots**, and **submenu status badges** (`Subtitles`, `Anime4K`, `Preset`, `Speed`, `Picture`) right inside the menu, while online subtitle search adds **streaming-site title cleaning**, **in-player manual title & language overrides**, **instant auto-find on toggle**, and **resilient OpenSubtitles retries** — across both **Windows 10/11 & Linux (Wayland / X11)** with zero binaries in git.
+> **v1.4.0 — Full Windows & Linux Parity:** Single-instance Linux launcher (`mpv-notty`), pure LuaJIT FFI **Discord Rich Presence on both Windows & Linux**, **burn-in subtitles for MP4/GIF clips**, coarse (`Alt+z`/`Alt+x`) & auto subtitle sync (`ffsubsync`/`alass`), multi-provider keyless subtitle fallback (**OpenSubtitles + Cinemeta/OSv3 + optional SubDL**), one-line `curl | bash` install + safe `--update` mode, pinned upstream SHAs with a shared `modernx_patches.json` manifest, and automated CI.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI with Nocturne Coral theme" width="880" />
@@ -31,8 +32,8 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 
 ### Subtitles
 - **Smart Offline `Subs/` Detection:** Auto-loads subtitles from movie torrent `Subs/` folders, TV pack `Subs/<episode>/` subfolders, and single-movie folders (ranked by your `slang`, non-SDH first) without ever cross-matching different movies in shared `Videos` or `Downloads` folders.
-- **Keyless Online Search (`Ctrl+Shift+S`):** Exact 64-bit file-hash + smart title & parent-folder fallback across **35+ languages** (no API key or account) with automatic retry/backoff and clear API-vs-no-match feedback. Includes **in-player custom title retry** and **on-the-fly language switching** (ISO codes or names like `spanish`, `hindi`, `japanese`). Optional auto-finder is **OFF by default** and searches immediately when toggled ON for a sub-less file.
-- **Persistent Memory & Reset:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` to shift, `Shift+Z` to reset to `0.0s`) with atomic JSON saves so preferences and history stay crash-safe.
+- **Keyless Online Search (`Ctrl+Shift+S`):** Exact 64-bit file-hash + smart title & parent-folder fallback across **35+ languages** (no API key or account) with automatic retry/backoff, keyless **Cinemeta + OpenSubtitles v3** fallback (plus optional `SUBDL_API_KEY`), and clear API-vs-no-match feedback. Includes **in-player custom title retry** and **on-the-fly language switching** (ISO codes or names like `spanish`, `hindi`, `japanese`). Optional auto-finder is **OFF by default** and searches immediately when toggled ON for a sub-less file.
+- **Persistent Memory, Sync & Auto-Sync:** Remembers manually loaded `.srt`/`.ass` files and sync offset (`z`/`x` ±0.1s, `Alt+z`/`Alt+x` ±1.0s, `Shift+Z` reset to `0.0s`, plus optional one-click **Auto-Sync** via `ffsubsync`/`alass`) with atomic JSON saves so preferences and history stay crash-safe.
 
 ### Playback & Web Streams
 - **Laptop & Desktop Ready:** `vo=gpu-next` + `d3d11` *(Windows)* / `vulkan` *(Linux)* + `hwdec=auto-safe`, smooth 24fps motion (`display-resample` + `oversample`), HDR→SDR tone-mapping, `[4K-Safe]` auto-profile, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`).
@@ -40,10 +41,10 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 - **Clean Resume & Navigation:** Saves timestamp, track picks, and delays cleanly on quit (no stale filters/shaders); includes folder browser (`Shift+P`), undo/redo seek (`Ctrl+Z`/`Ctrl+Y`), anime intro skip (`k`), audio presets (`n`), scene bookmarks (`b`), and auto-pause on minimize.
 
 ### Tools & Maintenance
-- **Zero-Flicker Single Instance (Windows):** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) compiled locally via Windows' built-in `csc.exe`.
-- **Captures & Clips:** Series/season screenshot organizer (`s` / `Shift+S`, plus OSC screenshot button left-click with subs / right-click video-only) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`).
-- **Optional Discord Rich Presence (Windows):** Pure LuaJIT Windows IPC (**OFF by default**, zero background binaries or overhead).
-- **Safe Release Updater:** Checks `mpv-notty` releases *(and `shinchiro` mpv builds on Windows)* without interrupting playback; re-running `install.sh` *(Linux)* or `update-mpv.ps1` *(Windows)* backs up first and preserves your watch history, bookmarks, and preferences *(plus `mpv.conf` & `modernx.conf` on Windows)*.
+- **Zero-Flicker Single Instance (Windows & Linux):** Native C# launcher ([launcher/mpv-launcher.cs](launcher/mpv-launcher.cs)) on Windows + private per-user Unix socket launcher ([launcher/mpv-notty](launcher/mpv-notty)) and `.desktop` entry on Linux (pass `--new-window` anytime for a second window).
+- **Captures & Subtitled Clips:** Series/season screenshot organizer (`s` / `Shift+S`, plus OSC screenshot button left-click with subs / right-click video-only) and FFmpeg MP4/GIF clip exporter from A–B loop (`l`) with optional **Burn Subtitles in Clips** toggle.
+- **Optional Discord Rich Presence (Windows & Linux):** Pure LuaJIT FFI (**OFF by default**, zero background binaries or overhead — named pipes on Windows, native/Flatpak/Snap Unix sockets on Linux).
+- **Safe Cross-Platform Updaters & Pinned Patches:** Both `install.sh --update` *(Linux)* and `update-mpv.ps1` *(Windows)* preserve your personal `mpv.conf`, `modernx.conf`, themes, watch history, bookmarks, and preferences while refreshing scripts and re-patching pinned ModernX from one shared [installer/modernx_patches.json](installer/modernx_patches.json) manifest.
 
 ---
 
@@ -69,21 +70,27 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\Programs\mpv\install
 
 ### Linux (Wayland & X11)
 
+**One-line install** *(no clone required)*:
+```bash
+curl -fsSL https://raw.githubusercontent.com/Venkateswara-Sahu/mpv-notty/main/installer/install.sh | bash
+```
+
+**Or clone and customize:**
 ```bash
 git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
 cd mpv-notty
-./installer/install.sh
-```
-
-Installs cleanly to `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges, **auto-backs up any existing config** before modifying, and supports non-interactive flags:
-
-```bash
 ./installer/install.sh --yes --mode full --gpu laptop --theme coral
 ```
 
+**Safe update later** *(preserves your `mpv.conf`, `modernx.conf`, Matugen/custom themes, watch history & prefs)*:
+```bash
+curl -fsSL https://raw.githubusercontent.com/Venkateswara-Sahu/mpv-notty/main/installer/install.sh | bash -s -- --update
+```
+
+- Installs cleanly to `${XDG_CONFIG_HOME:-~/.config}/mpv` + `~/.local/bin/mpv-notty` without root privileges, and **auto-backs up any existing config** before modifying.
 - **Modes:** `--mode full` *(default, includes Anime4K v4 Fast)* or `--mode minimal` *(skips shaders)*
 - **GPU:** `--gpu laptop` *(default, 4K-safe)* or `--gpu dedicated` *(enables `profile=high-quality`)*
-- **Themes:** `--theme coral|amber|cyan|silver`
+- **Themes:** `--theme coral|amber|cyan|silver` *(plus Matugen/Pywal dynamic theming in [themes/README.md](themes/README.md))*
 
 **Uninstall** *(offers one-step restore of your pre-existing `~/.config/mpv` backup)*:
 ```bash
@@ -106,7 +113,7 @@ Press **`F1`** inside mpv anytime for the searchable cheat sheet.
 | `Alt+Q` | Switch YouTube / web stream quality *(or click bottom-left Video icon)* |
 | `Shift+P` / `h` | Folder-wise media browser / Recently watched history |
 | `Ctrl+Shift+S` / `Ctrl+Shift+O` | Search subtitles online / Load local subtitle file |
-| `z` / `x` / `Shift+Z` | Subtitle sync earlier (`-0.1s`) / later (`+0.1s`) / reset (`0.0s`) |
+| `z` / `x` / `Shift+Z` | Subtitle sync ±0.1s (`Alt+z` / `Alt+x` for ±1.0s) / reset (`0.0s`) |
 | `Ctrl+Z` / `Ctrl+Y` | Undo / Redo accidental seek |
 | `k` | Skip anime intro (`+85s`) |
 | `n` | Cycle audio presets (Default / Night Mode / Clear Voice / Bass Boost) |
@@ -129,12 +136,16 @@ mpv-notty/
 │   ├── tools/          # sub_helper.py (cross-platform keyless online subtitle helper)
 │   └── ...             # Windows mpv.conf, input.conf, VERSION
 ├── installer/
-│   ├── install.sh      # Linux installer (Wayland & X11, --mode / --gpu / --theme / --yes)
-│   ├── uninstall.sh    # Linux uninstaller (with one-step config backup restore)
-│   ├── install.ps1     # Windows 3-mode installer (Portable / Standard / DefaultPlayer)
-│   ├── update-mpv.ps1  # Windows safe updater (shinchiro mpv + mpv-notty releases)
-│   └── uninstall.ps1   # Windows uninstaller (with one-step %APPDATA%\mpv restore)
-├── launcher/           # mpv-launcher.cs (zero-flicker single-instance Windows C# launcher)
+│   ├── modernx_patches.json  # Single-source-of-truth ModernX patch manifest (shared by Win & Linux)
+│   ├── patch_modernx.py      # Shared ModernX patcher (Linux installer + CI)
+│   ├── install.sh            # Linux installer & --update mode (supports one-line curl | bash)
+│   ├── uninstall.sh          # Linux uninstaller (with one-step config backup restore)
+│   ├── install.ps1           # Windows 3-mode installer (Portable / Standard / DefaultPlayer)
+│   ├── update-mpv.ps1        # Windows safe updater (shinchiro mpv + mpv-notty + ModernX patches)
+│   └── uninstall.ps1         # Windows uninstaller (with one-step %APPDATA%\mpv restore)
+├── launcher/
+│   ├── mpv-launcher.cs       # Zero-flicker single-instance Windows C# launcher
+│   └── mpv-notty             # Single-instance Linux Unix-socket launcher + .desktop integration
 ├── themes/             # Extra Nocturne accent palettes (Amber, Cyan, Silver)
 └── docs/               # Detailed setup, languages, GPU/HDR tuning & troubleshooting
 ```

@@ -1,0 +1,139 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    # Weekly drift check against pinned/upstream ModernX anchors
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+jobs:
+  validate-linux:
+    name: Linux Scripts, Lua & ModernX Patches
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install LuaJIT
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends luajit
+
+      - name: Bash syntax check
+        run: |
+          bash -n installer/install.sh
+          bash -n installer/uninstall.sh
+          bash -n launcher/mpv-notty
+
+      - name: Python syntax & sub_helper unit tests
+        run: |
+          python3 -m py_compile config/tools/sub_helper.py installer/patch_modernx.py
+          python3 - <<'PY'
+          import json, re, sys
+          from pathlib import Path
+
+          # Verify manifest is valid JSON and non-empty
+          manifest = json.loads(Path("installer/modernx_patches.json").read_text(encoding="utf-8"))
+          assert isinstance(manifest, list) and len(manifest) >= 15
+
+          # Verify pinned upstream SHAs match across install.sh, install.ps1, and update-mpv.ps1
+          sh = Path("installer/install.sh").read_text(encoding="utf-8")
+          ps1 = Path("installer/install.ps1").read_text(encoding="utf-8")
+          upd = Path("installer/update-mpv.ps1").read_text(encoding="utf-8")
+          sh_desuka = re.search(r'^DESUKA_COMMIT="([0-9a-f]{40})"', sh, re.M).group(1)
+          ps_desuka = re.search(r'^\$DesukaCommit\s*=\s*"([0-9a-f]{40})"', ps1, re.M).group(1)
+          up_desuka = re.search(r'^\$DesukaCommit\s*=\s*"([0-9a-f]{40})"', upd, re.M).group(1)
+          assert sh_desuka == ps_desuka == up_desuka, "DESUKA_COMMIT mismatch across installers!"
+
+          # Verify VERSION matches NOTTY_VERSION fallback in qol.lua
+          ver = Path("config/VERSION").read_text(encoding="utf-8").strip()
+          qol = Path("config/scripts/qol.lua").read_text(encoding="utf-8")
+          qol_ver = re.search(r'^local NOTTY_VERSION = "([^"]+)"', qol, re.M).group(1)
+          assert ver == qol_ver, f"VERSION ({ver}) != qol.lua NOTTY_VERSION ({qol_ver})"
+
+          # sub_helper.py unit tests
+          sys.path.insert(0, "config/tools")
+          import sub_helper
+          cases = [
+              ("Watch Free A Dark Song Full Movies Online HD.mp4", "A Dark Song", None, None, None),
+              ("Free Guy (2021) 1080p BluRay.mkv", "Free Guy", "2021", None, None),
+              ("Full Metal Jacket (1987) 1080p.mkv", "Full Metal Jacket", "1987", None, None),
+              ("Watchmen 2009 1080p BluRay x264.mkv", "Watchmen", "2009", None, None),
+              ("The.Odyssey.2026.1080p.BluRay.x264.AAC5.1-[YTS.GG - YTS.BZ].mp4", "The Odyssey", "2026", None, None),
+              ("[SubsPlease] Frieren - 04 (1080p) [ABC123].mkv", "Frieren", None, None, 4),
+              ("Breaking.Bad.S01E01.720p.BluRay.x264.mkv", "Breaking Bad", None, 1, 1),
+              ("Watch Inception Online Free Full Movie HD.mp4", "Inception", None, None, None),
+              ("www.SiteName.to - Parasite 2019 Full Movie Online.mp4", "Parasite", "2019", None, None),
+          ]
+          for fn, exp_t, exp_y, exp_s, exp_e in cases:
+              t, y, s, e, _ = sub_helper.parse_media_name(fn)
+              assert (t, y, s, e) == (exp_t, exp_y, exp_s, exp_e), f"{fn}: got {(t, y, s, e)}"
+
+          assert sub_helper.resolve_langs("spanish,hindi") == ["spa", "hin"]
+          assert sub_helper.resolve_langs("japanese") == ["jpn"]
+          assert sub_helper.resolve_langs("pt-br") == ["pob"]
+          print("All Python & version parity tests passed!")
+          PY
+
+      - name: LuaJIT bytecode check on qol.lua
+        run: luajit -bl config/scripts/qol.lua >/dev/null
+
+      - name: Verify ModernX patcher (strict) & LuaJIT bytecode on pinned upstream
+        run: |
+          DESUKA_COMMIT=$(grep -E '^DESUKA_COMMIT=' installer/install.sh | cut -d'"' -f2)
+          curl -fsSL -o /tmp/modernx_orig.lua \
+            "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/${DESUKA_COMMIT}/portable_config/scripts/modernx.lua"
+          for plat in linux windows; do
+            cp /tmp/modernx_orig.lua /tmp/modernx_${plat}.lua
+            python3 installer/patch_modernx.py --strict --platform "$plat" /tmp/modernx_${plat}.lua
+            luajit -bl /tmp/modernx_${plat}.lua >/dev/null
+          done
+          echo "Both linux and windows ModernX patches applied cleanly and compiled under LuaJIT!"
+
+  validate-windows:
+    name: Windows PowerShell Syntax & Patcher Parity
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: PowerShell syntax check
+        shell: pwsh
+        run: |
+          foreach ($f in @("installer/install.ps1", "installer/update-mpv.ps1", "installer/uninstall.ps1")) {
+            $tokens = $null
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$tokens, [ref]$errs)
+            if ($errs.Count -gt 0) {
+              $errs | ForEach-Object { Write-Error "$f`: $_" }
+              exit 1
+            }
+            Write-Host "OK: $f"
+          }
+
+      - name: Test PowerShell Apply-ModernXPatches against pinned upstream
+        shell: pwsh
+        run: |
+          $ps1 = Get-Content installer/install.ps1 -Raw
+          $commit = ([regex]::Match($ps1, '\$DesukaCommit\s*=\s*"([0-9a-f]{40})"')).Groups[1].Value
+          $mx = Join-Path $env:TEMP "modernx_win_test.lua"
+          curl.exe -fsSL -o $mx "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/$commit/portable_config/scripts/modernx.lua"
+          $mxText = [System.IO.File]::ReadAllText($mx, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
+          $manifest = [System.IO.File]::ReadAllText("installer/modernx_patches.json", [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+          $missed = @()
+          foreach ($p in $manifest) {
+            $old = ([string]$p.old).Replace("`r`n", "`n")
+            $new = ([string]$p.new).Replace("`r`n", "`n")
+            $idx = $mxText.IndexOf($old, [System.StringComparison]::Ordinal)
+            if ($idx -ge 0) {
+              $mxText = $mxText.Substring(0, $idx) + $new + $mxText.Substring($idx + $old.Length)
+            } else {
+              $missed += $p.id
+            }
+          }
+          if ($missed.Count -gt 0) {
+            throw "Missed PowerShell patches: $($missed -join ', ')"
+          }
+          Write-Host "All $($manifest.Count) patches applied cleanly in PowerShell!"

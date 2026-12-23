@@ -36,7 +36,13 @@ powershell -ExecutionPolicy Bypass -File .\installer\install.ps1
 
 ### Linux (Wayland & X11)
 
-Make sure `mpv`, `curl`, and `python3` are installed, then run:
+Make sure `mpv`, `curl`, `tar`, and `python3` are installed, then run either the one-line installer:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Venkateswara-Sahu/mpv-notty/main/installer/install.sh | bash
+```
+
+or from a cloned repo:
 
 ```bash
 git clone https://github.com/Venkateswara-Sahu/mpv-notty.git
@@ -44,21 +50,24 @@ cd mpv-notty
 ./installer/install.sh
 ```
 
-- Installs cleanly into `${XDG_CONFIG_HOME:-~/.config}/mpv` without root privileges.
-- Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (and creates a backup before re-installs while keeping watch history, bookmarks, and preferences intact).
+- Installs cleanly into `${XDG_CONFIG_HOME:-~/.config}/mpv` plus a single-instance launcher at `~/.local/bin/mpv-notty` and desktop entry (`mpv-notty.desktop`) without root privileges.
+- Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (re-installs/updates back up to `mpv-notty-backup-<timestamp>` so they never shadow your original pre-notty backup).
 - Supports non-interactive flags:
   ```bash
   ./installer/install.sh --yes --mode full --gpu laptop --theme coral
   ```
+  - `-u, --update` — safe update mode (updates scripts, pinned ModernX UI, `input.conf` & launcher while preserving your `mpv.conf`, `modernx.conf`, themes, watch history & preferences)
   - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
   - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
   - `--theme coral|amber|cyan|silver`
+  - `--no-launcher` — skip installing `~/.local/bin/mpv-notty` and `.desktop` entry
 
 #### Linux vs. Windows Differences
 - **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) with live ON/OFF pills, active radio dots, and submenu status badges plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`. *(Windows users get these live indicators inside the ModernX `☰` menu too, alongside the native Win11 menu.)*
 - **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
-- **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, `/tmp/mpv-single.sock`, and auto-detected system sans-serif fonts (`Inter`, `Noto Sans`, `DejaVu Sans`, or `Liberation Sans`).
-- **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and re-run `./installer/install.sh` to update `mpv-notty`.
+- **Single-instance & IPC:** `~/.local/bin/mpv-notty` reuses an open window via a private per-user Unix socket (`$XDG_RUNTIME_DIR/mpv-notty-<uid>.sock`); pass `--new-window` for a second independent window.
+- **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, and auto-detected system sans-serif fonts (`Inter`, `Noto Sans`, `DejaVu Sans`, or `Liberation Sans`).
+- **Updates:** Update `mpv` via your distro package manager (`pacman` / `apt` / `dnf`) and run `./installer/install.sh --update` (or the `curl | bash -s -- --update` one-liner) to update `mpv-notty` safely without touching your `mpv.conf` or custom theme.
 
 ---
 
@@ -113,6 +122,10 @@ Examples:
 
 Embedded MKV track selection, local torrent `Subs/` / `Subtitles/` folder auto-loading, **and** the online subtitle finder (`sub_helper.py`) all follow `slang` in priority order across 35+ languages. You can also override the online search language on the fly inside **`Ctrl+Shift+S`** via **Change search language...** (accepts ISO codes like `spa`/`hin`/`jpn` or full names like `spanish`/`hindi`/`japanese`), or retry with a custom title if a file has an unusual name.
 
+> **Optional subtitle enhancements:**
+> - **Auto-Sync (`Subtitles → Auto-Sync Subtitle`):** Install `ffsubsync` (`pipx install ffsubsync`) or `alass` to align out-of-sync external subtitles directly to the audio track.
+> - **Optional SubDL fallback:** Export `SUBDL_API_KEY` in your shell environment to enable SubDL as a tertiary fallback behind OpenSubtitles REST and keyless Cinemeta/OSv3.
+
 ---
 
 ## 4. Hardware & Display Tuning
@@ -147,9 +160,9 @@ target-colorspace-hint=yes
 
 ### Checking & Updating
 - **Check for updates:** Inside mpv, click **System → Check for Updates** — checks `mpv-notty` GitHub releases *(and `shinchiro` mpv builds in parallel on Windows)* without interrupting playback.
-- **Update safely on Windows:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
-- **Update safely on Linux:** Update `mpv` through your distro package manager (`pacman`, `apt`, `dnf`), then pull the latest repo and re-run `./installer/install.sh` (automatically backs up your previous config and preserves watch history, bookmarks, and preferences).
-- **Optional Discord Rich Presence *(Windows only)*:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
+- **Update safely on Windows:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first, refreshes pinned ModernX UI patches, and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
+- **Update safely on Linux:** Update `mpv` through your distro package manager (`pacman`, `apt`, `dnf`), then run `./installer/install.sh --update` (or `curl -fsSL https://raw.githubusercontent.com/Venkateswara-Sahu/mpv-notty/main/installer/install.sh | bash -s -- --update`). It creates a `mpv-notty-backup-*` snapshot first and **preserves** your `mpv.conf`, `modernx.conf`, Matugen/custom themes, watch history, bookmarks, and preferences.
+- **Optional Discord Rich Presence *(Windows & Linux)*:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled; supports native, Flatpak, and Snap Discord sockets on Linux). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
 
 ### Uninstalling
 - **Windows** *(works even if you deleted the cloned repo)*:

@@ -10,6 +10,7 @@ Usage:
   python sub_helper.py download <index> <video_path>
 """
 import gzip
+import io
 import json
 import os
 import re
@@ -20,6 +21,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 try:
     import requests
@@ -28,6 +30,22 @@ except ImportError:
 
 USER_AGENT = "VLSub 0.10.2"
 API_BASE = "https://rest.opensubtitles.org/search"
+CINEMETA_BASE = "https://v3-cinemeta.strem.io/catalog"
+STREMIO_OSV3_BASE = "https://opensubtitles-v3.strem.io/subtitles"
+SUBDL_API_BASE = "https://api.subdl.com/api/v1/subtitles"
+SUBDL_DL_BASE = "https://dl.subdl.com"
+
+# ISO-639-2B (OpenSubtitles) -> ISO-639-1 uppercase (SubDL)
+LANG3_TO_SUBDL = {
+    "eng": "EN", "spa": "ES", "spl": "ES", "hin": "HI", "fre": "FR",
+    "ger": "DE", "por": "PT", "pob": "BR_PT", "ita": "IT", "jpn": "JA",
+    "kor": "KO", "chi": "ZH", "zht": "ZH_BG", "ara": "AR", "rus": "RU",
+    "tur": "TR", "pol": "PL", "dut": "NL", "ind": "ID", "vie": "VI",
+    "tha": "TH", "swe": "SV", "ukr": "UK", "rum": "RO", "cze": "CS",
+    "gre": "EL", "heb": "HE", "hun": "HU", "fin": "FI", "nor": "NO",
+    "dan": "DA", "ben": "BN", "tam": "TA", "tel": "TE", "urd": "UR",
+    "may": "MS", "per": "FA",
+}
 CACHE_DIR = Path(tempfile.gettempdir()) / "mpv_sub_helper"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEARCH_CACHE = CACHE_DIR / "last_search.json"
@@ -265,6 +283,141 @@ def parse_media_name(filename: str, is_path: bool = True):
     return clean, year, season, episode, tags
 
 
+def search_stremio_osv3(title: str, year, season, episode, tags: set, lang3: str = "eng"):
+    """Keyless JSON fallback via Cinemeta IMDb lookup + Stremio OpenSubtitles v3."""
+    if not title:
+        return [], False
+    kind = "series" if (season is not None and episode is not None) else "movie"
+    try:
+        q = urllib.parse.quote(title)
+        meta_raw = http_get(f"{CINEMETA_BASE}/{kind}/top/search={q}.json", timeout=8, retries=1)
+        metas = json.loads(meta_raw.decode("utf-8", errors="replace")).get("metas") or []
+    except Exception:
+        return [], False
+
+    imdb_id = None
+    title_low = title.lower()
+    for m in metas[:6]:
+        if not isinstance(m, dict):
+            continue
+        mid = str(m.get("id") or "")
+        if not mid.startswith("tt"):
+            continue
+        m_yr = str(m.get("releaseInfo") or "")
+        m_name = str(m.get("name") or "").lower()
+        if year and year in m_yr:
+            imdb_id = mid
+            break
+        if m_name == title_low and not imdb_id:
+            imdb_id = mid
+    if not imdb_id:
+        for m in metas[:3]:
+            mid = str(m.get("id") or "") if isinstance(m, dict) else ""
+            if mid.startswith("tt"):
+                imdb_id = mid
+                break
+    if not imdb_id:
+        return [], True
+
+    sub_id = f"{imdb_id}:{season}:{episode}" if kind == "series" else imdb_id
+    try:
+        sub_raw = http_get(f"{STREMIO_OSV3_BASE}/{kind}/{sub_id}.json", timeout=10, retries=1)
+        subs = json.loads(sub_raw.decode("utf-8", errors="replace")).get("subtitles") or []
+    except Exception:
+        return [], False
+
+    ranked = []
+    seen_urls = set()
+    for it in subs:
+        if not isinstance(it, dict):
+            continue
+        if str(it.get("lang") or "").lower() != lang3.lower():
+            continue
+        dl = it.get("url")
+        if not dl or dl in seen_urls:
+            continue
+        seen_urls.add(dl)
+        fname = str(it.get("subtitleFileName") or it.get("movieReleaseName") or f"{title}.srt")
+        ext = Path(fname).suffix.lstrip(".").lower() or "srt"
+        if ext not in ("srt", "ass", "ssa", "vtt", "sub"):
+            ext = "srt"
+        rel_lower = (fname + " " + str(it.get("movieReleaseName") or "")).lower()
+        score = 50
+        for t in tags:
+            if t in rel_lower:
+                score += 45
+        if "hi" not in rel_lower and "sdh" not in rel_lower:
+            score += 15
+        display = fname if len(fname) <= 72 else fname[:69] + "..."
+        ranked.append({
+            "score": score,
+            "hash_match": False,
+            "downloads": 0,
+            "format": ext,
+            "filename": fname,
+            "url": dl,
+            "label": f"[OSv3] {display}",
+        })
+    ranked.sort(key=lambda x: x["score"], reverse=True)
+    return ranked[:15], True
+
+
+def search_subdl(title: str, year, season, episode, tags: set, lang3: str = "eng"):
+    """Optional fallback via SubDL REST API when SUBDL_API_KEY env var is configured."""
+    api_key = os.environ.get("SUBDL_API_KEY", "").strip()
+    if not api_key or not title:
+        return [], False
+    params = {
+        "api_key": api_key,
+        "film_name": title,
+        "languages": LANG3_TO_SUBDL.get(lang3, "EN"),
+        "subs_per_page": "15",
+    }
+    if year and season is None and episode is None:
+        params["year"] = str(year)
+    if season is not None:
+        params["season_number"] = str(season)
+        params["type"] = "tv"
+    if episode is not None:
+        params["episode_number"] = str(episode)
+    url = f"{SUBDL_API_BASE}?{urllib.parse.urlencode(params)}"
+    try:
+        raw = http_get(url, timeout=10, retries=1)
+        data = json.loads(raw.decode("utf-8", errors="replace"))
+        subs = data.get("subtitles") or []
+    except Exception:
+        return [], False
+
+    ranked = []
+    for it in subs:
+        if not isinstance(it, dict):
+            continue
+        rel_url = str(it.get("url") or "")
+        if not rel_url:
+            continue
+        dl = rel_url if rel_url.startswith("http") else (SUBDL_DL_BASE + rel_url)
+        fname = str(it.get("release_name") or it.get("name") or f"{title}.srt")
+        is_hi = bool(it.get("hi"))
+        rel_lower = fname.lower()
+        score = 40 + (0 if is_hi else 15)
+        for t in tags:
+            if t in rel_lower:
+                score += 45
+        hi_tag = " [HI]" if is_hi else ""
+        display = fname if len(fname) <= 72 else fname[:69] + "..."
+        ranked.append({
+            "score": score,
+            "hash_match": False,
+            "downloads": 0,
+            "format": "srt",
+            "filename": fname,
+            "url": dl,
+            "label": f"[SubDL]{hi_tag} {display}",
+        })
+    ranked.sort(key=lambda x: x["score"], reverse=True)
+    return ranked[:15], True
+
+
 def search_opensubtitles(video_path: str, lang3: str = "eng", custom_query: str = None):
     vp = Path(video_path)
     results_map = {}
@@ -387,22 +540,51 @@ def search_opensubtitles(video_path: str, lang3: str = "eng", custom_query: str 
         })
 
     ranked.sort(key=lambda x: (x["score"], x["downloads"]), reverse=True)
+
+    # Secondary keyless fallback (Cinemeta + Stremio OpenSubtitles v3) when primary fails or is empty
+    if not ranked:
+        fb_items, fb_ok = search_stremio_osv3(title, year, season, episode, tags, lang3=lang3)
+        if fb_ok:
+            any_success = True
+        if fb_items:
+            ranked = fb_items
+
+    # Optional tertiary fallback (SubDL) if user configured SUBDL_API_KEY
+    if not ranked:
+        sd_items, sd_ok = search_subdl(title, year, season, episode, tags, lang3=lang3)
+        if sd_ok:
+            any_success = True
+        if sd_items:
+            ranked = sd_items
+
     api_error = None if (ranked or any_success) else (last_error or "OpenSubtitles unreachable")
     return ranked[:15], used_query, api_error
 
 
 def download_and_save(item: dict, video_path: str, lang3: str) -> str:
     raw = http_get(item["url"], timeout=15)
-    # OpenSubtitles links are .gz compressed
+    ext = item.get("format", "srt") or "srt"
+    # Handle .gz (OpenSubtitles REST), .zip (SubDL), or plain UTF-8 text (OSv3)
     if raw[:2] == b"\x1f\x8b":
         content = gzip.decompress(raw)
+    elif raw[:4] == b"PK\x03\x04":
+        content = b""
+        with zipfile.ZipFile(io.BytesIO(raw)) as zf:
+            sub_entries = [
+                info for info in zf.infolist()
+                if not info.is_dir() and Path(info.filename).suffix.lstrip(".").lower() in ("srt", "ass", "ssa", "vtt", "sub")
+            ]
+            if not sub_entries:
+                raise RuntimeError("Subtitle archive contained no subtitle files")
+            best = max(sub_entries, key=lambda info: info.file_size)
+            ext = Path(best.filename).suffix.lstrip(".").lower() or ext
+            content = zf.read(best)
     else:
         content = raw
     if not content or len(content) < 20:
         raise RuntimeError("Downloaded subtitle was empty")
 
     vp = Path(video_path)
-    ext = item.get("format", "srt") or "srt"
     lang2 = lang3[:2]
     out_name = f"{vp.stem}.{lang2}.{ext}"
     target = vp.parent / out_name

@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# mpv-notty — Single-instance launcher for Linux (Wayland & X11)
+#   Mirrors Windows launcher/mpv-launcher.cs:
+#   - Reuses an already-open mpv window via a private per-user Unix IPC socket
+#   - Pass --new-window to force a separate independent window
+#   - Resolves relative paths before forwarding so CWD mismatches never fail
+# ==============================================================================
+set -euo pipefail
+
+SOCK_DIR="${XDG_RUNTIME_DIR:-/tmp}"
+SOCK="$SOCK_DIR/mpv-notty-$(id -u).sock"
+
+FORCE_NEW=0
+HAS_FLAGS=0
+AFTER_DD=0
+FILES=()
+PASSTHROUGH=()
+
+for arg in "$@"; do
+    if [[ "$AFTER_DD" -eq 0 && "$arg" == "--new-window" ]]; then
+        FORCE_NEW=1
+        continue
+    fi
+    PASSTHROUGH+=("$arg")
+    if [[ "$AFTER_DD" -eq 0 && "$arg" == "--" ]]; then
+        AFTER_DD=1
+        continue
+    fi
+    if [[ "$AFTER_DD" -eq 1 || "$arg" != -* ]]; then
+        FILES+=("$arg")
+    else
+        HAS_FLAGS=1
+    fi
+done
+
+if [[ "$FORCE_NEW" -eq 0 && "$HAS_FLAGS" -eq 0 && -S "$SOCK" ]] && command -v python3 >/dev/null 2>&1; then
+    if python3 - "$SOCK" "${FILES[@]}" <<'PY' 2>/dev/null
+import json, os, re, socket, sys
+
+sock_path = sys.argv[1]
+files = sys.argv[2:]
+uri_re = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(0.35)
+try:
+    s.connect(sock_path)
+    cmds = [{"command": ["set_property", "window-minimized", False]}]
+    for i, f in enumerate(files):
+        target = f if uri_re.match(f) else os.path.abspath(f)
+        mode = "replace" if i == 0 else "append"
+        cmds.append({"command": ["loadfile", target, mode]})
+    if files:
+        cmds.append({"command": ["set_property", "pause", False]})
+    payload = "".join(json.dumps(c, ensure_ascii=False) + "\n" for c in cmds)
+    s.sendall(payload.encode("utf-8"))
+finally:
+    s.close()
+PY
+    then
+        exit 0
+    fi
+    # Stale socket left over from a crashed instance — clean it up
+    rm -f "$SOCK"
+fi
+
+if [[ "$FORCE_NEW" -eq 1 ]]; then
+    exec mpv --input-ipc-server="" "${PASSTHROUGH[@]}"
+else
+    exec mpv --input-ipc-server="$SOCK" "${PASSTHROUGH[@]}"
+fi

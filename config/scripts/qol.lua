@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "1.3.0"
+local NOTTY_VERSION = "1.4.0"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -69,6 +69,7 @@ local prefs = {
     auto_pause_minimize = true,
     sponsorblock = true,
     auto_find_subs = false,
+    clip_burn_subs = false,
     discord_rpc = false,
     discord_client_id = "448016723057049601",
 }
@@ -128,6 +129,7 @@ mp.set_property_bool("user-data/qol/auto-skip-oped", prefs.auto_skip_oped)
 mp.set_property_bool("user-data/qol/auto-pause-minimize", prefs.auto_pause_minimize)
 mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
 mp.set_property_bool("user-data/qol/auto-find-subs", prefs.auto_find_subs)
+mp.set_property_bool("user-data/qol/clip-burn-subs", prefs.clip_burn_subs)
 mp.set_property_bool("user-data/qol/discord-rpc", prefs.discord_rpc)
 
 local function utf8_len(s)
@@ -1029,6 +1031,55 @@ do
         return a, b
     end
 
+    local bitmap_sub_codecs = {
+        hdmv_pgs_subtitle = true,
+        dvd_subtitle = true,
+        dvb_subtitle = true,
+        xsub = true,
+    }
+
+    local function escape_ff_filter_path(p)
+        local s = tostring(p or ""):gsub("\\", "/")
+        s = s:gsub(":", "\\:")
+        s = s:gsub("'", "\\'")
+        s = s:gsub("%[", "\\["):gsub("%]", "\\]")
+        s = s:gsub(",", "\\,"):gsub(";", "\\;")
+        return s
+    end
+
+    local function build_sub_burn_filter(src)
+        if not prefs.clip_burn_subs or not mp.get_property_bool("sub-visibility", true) then
+            return nil, nil
+        end
+        local tracks = mp.get_property_native("track-list") or {}
+        local emb_idx = 0
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" then
+                if t.selected then
+                    local codec = tostring(t.codec or ""):lower()
+                    if bitmap_sub_codecs[codec] then
+                        return nil, "bitmap"
+                    end
+                    if t.external and t["external-filename"] then
+                        local ext_p = t["external-filename"]
+                        if not ext_p:match("^[%a%+%-%.]+://") then
+                            local norm = normalize_path(ext_p)
+                            if norm and utils.file_info(norm) then
+                                return "subtitles='" .. escape_ff_filter_path(norm) .. "'", "external"
+                            end
+                        end
+                        return nil, nil
+                    end
+                    return "subtitles='" .. escape_ff_filter_path(src) .. "':si=" .. tostring(emb_idx), "embedded"
+                end
+                if not t.external then
+                    emb_idx = emb_idx + 1
+                end
+            end
+        end
+        return nil, nil
+    end
+
     local function export_clip(kind)
         if mp.get_property_bool("idle-active", true) then return end
         local raw_path = mp.get_property("path") or ""
@@ -1055,26 +1106,37 @@ do
         local duration = string.format("%.3f", b - a)
         local start_s = string.format("%.3f", a)
 
+        local sub_vf, sub_kind = build_sub_burn_filter(src)
+        local sub_offset = string.format("%.3f", a - (mp.get_property_number("sub-delay", 0) or 0))
+        local burn_prefix = sub_vf and ("setpts=PTS+(" .. sub_offset .. ")/TB," .. sub_vf .. ",setpts=PTS-STARTPTS") or nil
         local args
         if kind == "gif" then
             if (b - a) > 20 then
                 toast("warn", "qol-clip", "GIFs should be 20s or shorter (use MP4 for longer clips)", 3.5)
                 return
             end
+            local gif_vf = "fps=15,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
             args = {
                 "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src,
-                "-vf", "fps=15,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
+                "-vf", burn_prefix and (burn_prefix .. "," .. gif_vf) or gif_vf,
                 "-loop", "0", out_file,
             }
         else
-            args = {
-                "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src,
+            args = { "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src }
+            if burn_prefix then
+                args[#args + 1] = "-vf"
+                args[#args + 1] = burn_prefix
+            end
+            for _, a_opt in ipairs({
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_file,
-            }
+            }) do
+                args[#args + 1] = a_opt
+            end
         end
 
-        toast("info", "qol-clip", "Exporting " .. kind:upper() .. " clip (" .. fmt_time(b - a) .. ")...", 6.0)
+        local sub_note = sub_vf and " + subs" or (sub_kind == "bitmap" and " (bitmap subs skipped)" or "")
+        toast("info", "qol-clip", "Exporting " .. kind:upper() .. " clip (" .. fmt_time(b - a) .. sub_note .. ")...", 6.0)
         mp.command_native_async({
             name = "subprocess",
             playback_only = false,
@@ -1116,6 +1178,13 @@ do
         toast("info", "qol-clip", "A-B Loop cleared", 1.8)
     end)
 
+    mp.add_key_binding(nil, "toggle-clip-burn-subs", function()
+        prefs.clip_burn_subs = not prefs.clip_burn_subs
+        save_prefs()
+        mp.set_property_bool("user-data/qol/clip-burn-subs", prefs.clip_burn_subs)
+        toast(prefs.clip_burn_subs and "success" or "info", "qol-clip",
+            "Burn Subtitles in Clips: " .. (prefs.clip_burn_subs and "ON" or "OFF"), 2.2)
+    end)
     mp.add_key_binding(nil, "export-mp4", function() export_clip("mp4") end)
     mp.add_key_binding(nil, "export-gif", function() export_clip("gif") end)
     mp.add_key_binding(nil, "open-clips", function()
@@ -2004,6 +2073,77 @@ do
         end)
     end)
 
+    mp.add_key_binding(nil, "sub-auto-sync", function()
+        if mp.get_property_bool("idle-active", true) then return end
+        local raw = mp.get_property("path") or ""
+        if raw == "" or raw:match("^[%a%+%-%.]+://") then
+            toast("warn", "qol-subdl", "Auto-Sync works on local video files", 2.8)
+            return
+        end
+        local vid = normalize_path(raw)
+        local tracks = mp.get_property_native("track-list") or {}
+        local ext_sub = nil
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" and t.selected and t.external and t["external-filename"] then
+                local p = t["external-filename"]
+                if not p:match("^[%a%+%-%.]+://") then
+                    ext_sub = normalize_path(p)
+                    break
+                end
+            end
+        end
+        if not ext_sub or not utils.file_info(ext_sub) then
+            toast("warn", "qol-subdl", "Auto-Sync requires an active external subtitle (.srt/.ass/.vtt)", 3.5)
+            return
+        end
+
+        local stem, ext = ext_sub:match("^(.-)(%.[^%.\\/]+)$")
+        if not stem then stem, ext = ext_sub, ".srt" end
+        local out_sub = stem .. ".synced" .. ext
+        toast("info", "qol-subdl", "Auto-syncing subtitle to audio (may take ~15s)...", 12.0)
+
+        local function on_synced(ok, res, tool_name)
+            if ok and res and res.status == 0 and utils.file_info(out_sub) then
+                mp.commandv("sub-add", out_sub, "select")
+                mp.set_property_number("sub-delay", 0)
+                mp.set_property_bool("sub-visibility", true)
+                local _, fname = utils.split_path(out_sub)
+                toast("success", "qol-subdl", "Synced via " .. tool_name .. ": " .. short_filename(fname or out_sub, 36), 3.6)
+                return true
+            end
+            return false
+        end
+
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = true,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = { "ffsubsync", vid, "-i", ext_sub, "-o", out_sub },
+        }, function(ok, res)
+            if on_synced(ok, res, "ffsubsync") then return end
+            if not ok or (res and res.error_string == "init") then
+                -- Fallback to alass if ffsubsync isn't installed
+                mp.command_native_async({
+                    name = "subprocess",
+                    playback_only = true,
+                    capture_stdout = true,
+                    capture_stderr = true,
+                    args = { "alass", vid, ext_sub, out_sub },
+                }, function(aok, ares)
+                    if on_synced(aok, ares, "alass") then return end
+                    if not aok or (ares and ares.error_string == "init") then
+                        toast("warn", "qol-subdl", "Install ffsubsync (pipx install ffsubsync) or alass for Auto-Sync", 4.5)
+                    else
+                        toast("error", "qol-subdl", "Subtitle auto-sync failed", 3.5)
+                    end
+                end)
+                return
+            end
+            toast("error", "qol-subdl", "ffsubsync failed to align subtitle", 3.5)
+        end)
+    end)
+
     mp.add_key_binding(nil, "sub-search", function() search_subtitles_interactive() end)
     mp.add_key_binding(nil, "toggle-auto-sub", function()
         prefs.auto_find_subs = not prefs.auto_find_subs
@@ -2048,7 +2188,7 @@ do
         "k                  Skip Anime Intro (+85s)",
         "Ctrl+Shift+S       Search & Download Subtitles Online",
         "Ctrl+Shift+O       Load External Subtitle File",
-        "v / z / x / Z      Toggle Subs / Sync Earlier / Later / Reset",
+        "v / z / x / Z      Toggle Subs / Sync ±0.1s (Alt+z/x ±1s) / Reset",
         "Shift+G / Shift+F  Bigger / Smaller Subtitles",
         "n                  Cycle Audio Presets (Night / Voice / Bass)",
         "Ctrl+1 / 2 / 0     Anime4K Crisp / Soft / Off",
@@ -2271,16 +2411,18 @@ do
 end
 
 -- =============================================================================
--- 17. Optional Discord Rich Presence (OFF by default, pure LuaJIT FFI)
+-- 17. Optional Discord Rich Presence (OFF by default, pure LuaJIT FFI: Win & Linux)
 -- =============================================================================
 do
     local ok_ffi, ffi = pcall(require, "ffi")
     local rpc_available = false
+    local rpc_backend = nil -- "win" | "linux"
     local kernel32 = nil
     local INVALID_HANDLE = nil
     local drain_buf = nil
     local bytes_out = nil
     local bytes_avail = nil
+    local linux_sa = nil
 
     if ok_ffi and ffi and ffi.os == "Windows" then
         pcall(ffi.cdef, "void* CreateFileA(const char*, uint32_t, uint32_t, void*, uint32_t, uint32_t, void*);")
@@ -2296,16 +2438,35 @@ do
             drain_buf = ffi.new("uint8_t[4096]")
             bytes_out = ffi.new("uint32_t[1]")
             bytes_avail = ffi.new("uint32_t[1]")
+            rpc_backend = "win"
+            rpc_available = true
+        end
+    elseif ok_ffi and ffi and ffi.os == "Linux" then
+        pcall(ffi.cdef, [[
+            typedef struct { unsigned short sun_family; char sun_path[108]; } mpv_notty_sockaddr_un;
+            int socket(int domain, int type, int protocol);
+            int connect(int sockfd, const void *addr, unsigned int addrlen);
+            intptr_t send(int sockfd, const void *buf, size_t len, int flags);
+            intptr_t recv(int sockfd, void *buf, size_t len, int flags);
+            int close(int fd);
+            int getpid(void);
+        ]])
+        local ok_c, libc = pcall(function() return ffi.C end)
+        if ok_c and libc then
+            kernel32 = libc
+            drain_buf = ffi.new("uint8_t[4096]")
+            linux_sa = ffi.new("mpv_notty_sockaddr_un")
+            rpc_backend = "linux"
             rpc_available = true
         end
     end
 
-    local pipe_handle = nil
+    local pipe_handle = nil -- Windows HANDLE or Linux fd (integer >= 0)
     local handshake_sent = false
     local update_timer = nil
     local keepalive_timer = nil
     local nonce_seq = 0
-    local last_send_time = 0
+    local last_send_time = -10
 
     local function u32le(n)
         local b1 = n % 256; n = math.floor(n / 256)
@@ -2315,25 +2476,51 @@ do
         return string.char(b1, b2, b3, b4)
     end
 
+    local function rpc_close_handle()
+        if not pipe_handle then return end
+        if rpc_backend == "win" then
+            pcall(function() kernel32.CloseHandle(pipe_handle) end)
+        elseif rpc_backend == "linux" then
+            pcall(function() kernel32.close(pipe_handle) end)
+        end
+        pipe_handle = nil
+        handshake_sent = false
+    end
+
     local function rpc_drain()
         if not pipe_handle then return end
-        for _ = 1, 8 do
-            bytes_avail[0] = 0
-            local ok = kernel32.PeekNamedPipe(pipe_handle, nil, 0, nil, bytes_avail, nil)
-            if ok == 0 then
-                kernel32.CloseHandle(pipe_handle)
-                pipe_handle = nil
-                handshake_sent = false
-                return
+        if rpc_backend == "win" then
+            for _ = 1, 8 do
+                bytes_avail[0] = 0
+                local ok = kernel32.PeekNamedPipe(pipe_handle, nil, 0, nil, bytes_avail, nil)
+                if ok == 0 then
+                    rpc_close_handle()
+                    return
+                end
+                if bytes_avail[0] == 0 then return end
+                local to_read = math.min(tonumber(bytes_avail[0]), 4096)
+                bytes_out[0] = 0
+                if kernel32.ReadFile(pipe_handle, drain_buf, to_read, bytes_out, nil) == 0 then
+                    rpc_close_handle()
+                    return
+                end
             end
-            if bytes_avail[0] == 0 then return end
-            local to_read = math.min(tonumber(bytes_avail[0]), 4096)
-            bytes_out[0] = 0
-            if kernel32.ReadFile(pipe_handle, drain_buf, to_read, bytes_out, nil) == 0 then
-                kernel32.CloseHandle(pipe_handle)
-                pipe_handle = nil
-                handshake_sent = false
-                return
+        elseif rpc_backend == "linux" then
+            -- MSG_DONTWAIT = 0x40; EAGAIN/EWOULDBLOCK = 11 on Linux
+            for _ = 1, 8 do
+                local n = tonumber(kernel32.recv(pipe_handle, drain_buf, 4096, 0x40))
+                if n > 0 then
+                    -- drained a chunk; loop in case more is queued
+                elseif n == 0 then
+                    rpc_close_handle()
+                    return
+                else
+                    local err = ffi.errno()
+                    if err ~= 11 then
+                        rpc_close_handle()
+                    end
+                    return
+                end
             end
         end
     end
@@ -2343,13 +2530,20 @@ do
         local json = utils.format_json(payload_tbl)
         if not json then return false end
         local frame = u32le(opcode) .. u32le(#json) .. json
-        bytes_out[0] = 0
-        local ok = kernel32.WriteFile(pipe_handle, frame, #frame, bytes_out, nil)
-        if ok == 0 then
-            kernel32.CloseHandle(pipe_handle)
-            pipe_handle = nil
-            handshake_sent = false
-            return false
+        if rpc_backend == "win" then
+            bytes_out[0] = 0
+            local ok = kernel32.WriteFile(pipe_handle, frame, #frame, bytes_out, nil)
+            if ok == 0 then
+                rpc_close_handle()
+                return false
+            end
+        elseif rpc_backend == "linux" then
+            -- MSG_NOSIGNAL = 0x4000 avoids SIGPIPE on dead sockets
+            local sent = tonumber(kernel32.send(pipe_handle, frame, #frame, 0x4000))
+            if not sent or sent ~= #frame then
+                rpc_close_handle()
+                return false
+            end
         end
         rpc_drain()
         return true
@@ -2359,28 +2553,85 @@ do
         if update_timer then update_timer:kill(); update_timer = nil end
         if pipe_handle then
             pcall(rpc_send_frame, 2, {})
-            pcall(function() kernel32.CloseHandle(pipe_handle) end)
-            pipe_handle = nil
+            rpc_close_handle()
         end
         handshake_sent = false
+    end
+
+    local function linux_discord_socket_dirs()
+        local dirs, seen = {}, {}
+        local function add(d)
+            if d and d ~= "" and not seen[d] then
+                seen[d] = true
+                dirs[#dirs + 1] = d
+            end
+        end
+        local xdg = os.getenv("XDG_RUNTIME_DIR")
+        if xdg and xdg ~= "" then
+            add(xdg)
+            add(xdg .. "/app/com.discordapp.Discord")
+            add(xdg .. "/snap.discord")
+            add(xdg .. "/discord")
+        end
+        add(os.getenv("TMPDIR"))
+        add("/tmp")
+        return dirs
     end
 
     local function rpc_connect()
         if not rpc_available then return false end
         if pipe_handle then return true end
-        local access = 0xC0000000 -- GENERIC_READ | GENERIC_WRITE
-        for i = 0, 9 do
-            local h = kernel32.CreateFileA("\\\\.\\pipe\\discord-ipc-" .. i, access, 0, nil, 3, 0, nil)
-            if h ~= nil and h ~= INVALID_HANDLE then
-                pipe_handle = h
-                local cid = tostring(prefs.discord_client_id or "448016723057049601")
-                if rpc_send_frame(0, { v = 1, client_id = cid }) then
-                    handshake_sent = true
-                    return true
+        local cid = tostring(prefs.discord_client_id or "448016723057049601")
+
+        if rpc_backend == "win" then
+            local access = 0xC0000000 -- GENERIC_READ | GENERIC_WRITE
+            for i = 0, 9 do
+                local h = kernel32.CreateFileA("\\\\.\\pipe\\discord-ipc-" .. i, access, 0, nil, 3, 0, nil)
+                if h ~= nil and h ~= INVALID_HANDLE then
+                    pipe_handle = h
+                    if rpc_send_frame(0, { v = 1, client_id = cid }) then
+                        handshake_sent = true
+                        return true
+                    end
                 end
             end
+            return false
+        elseif rpc_backend == "linux" then
+            -- AF_UNIX = 1, SOCK_STREAM = 1
+            for _, dir in ipairs(linux_discord_socket_dirs()) do
+                for i = 0, 9 do
+                    local spath = dir .. "/discord-ipc-" .. i
+                    if #spath < 107 and utils.file_info(spath) then
+                        local fd = kernel32.socket(1, 1, 0)
+                        if fd >= 0 then
+                            ffi.fill(linux_sa, ffi.sizeof(linux_sa), 0)
+                            linux_sa.sun_family = 1
+                            ffi.copy(linux_sa.sun_path, spath)
+                            if kernel32.connect(fd, linux_sa, 2 + #spath + 1) == 0 then
+                                pipe_handle = fd
+                                if rpc_send_frame(0, { v = 1, client_id = cid }) then
+                                    handshake_sent = true
+                                    return true
+                                end
+                            else
+                                kernel32.close(fd)
+                            end
+                        end
+                    end
+                end
+            end
+            return false
         end
         return false
+    end
+
+    local function rpc_get_pid()
+        if rpc_backend == "win" then
+            return tonumber(kernel32.GetCurrentProcessId()) or 1
+        elseif rpc_backend == "linux" then
+            return tonumber(kernel32.getpid()) or 1
+        end
+        return 1
     end
 
     local function clamp_str(s, max_len)
@@ -2407,7 +2658,7 @@ do
         if not pipe_handle then return end
 
         local idle = mp.get_property_bool("idle-active", true)
-        local pid = tonumber(kernel32.GetCurrentProcessId()) or 1
+        local pid = rpc_get_pid()
         nonce_seq = nonce_seq + 1
         local nonce = "mpv-notty-" .. tostring(pid) .. "-" .. tostring(nonce_seq)
 
@@ -2533,7 +2784,7 @@ do
 
     mp.add_key_binding(nil, "toggle-discord-rpc", function()
         if not rpc_available then
-            toast("warn", "qol-rpc", "Discord RPC requires Windows LuaJIT mpv", 3.0)
+            toast("warn", "qol-rpc", "Discord RPC requires LuaJIT mpv (Windows or Linux)", 3.0)
             return
         end
         prefs.discord_rpc = not prefs.discord_rpc

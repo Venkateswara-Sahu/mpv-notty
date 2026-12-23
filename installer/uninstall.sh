@@ -7,6 +7,8 @@ set -euo pipefail
 
 CONFIG_ROOT="${XDG_CONFIG_HOME:-$HOME/.config}"
 CONFIG_DIR="$CONFIG_ROOT/mpv"
+BIN_DIR="${XDG_BIN_HOME:-$HOME/.local/bin}"
+APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 ASSUME_YES=0
 RESTORE_MODE="ask" # ask | yes | no
@@ -113,6 +115,16 @@ if [[ "$RESTORED" -eq 0 && -d "$CONFIG_DIR" ]]; then
     fi
 elif [[ "$RESTORED" -eq 0 ]]; then
     printf "  ${C_DIM}Nothing to remove (%s does not exist).${C_RESET}\n" "$CONFIG_DIR"
+fi
+
+# Remove single-instance launcher and desktop entry if installed
+if [[ -f "$BIN_DIR/mpv-notty" ]]; then
+    rm -f "$BIN_DIR/mpv-notty"
+    printf "  ${C_DIM}Removed launcher %s/mpv-notty${C_RESET}\n" "$BIN_DIR"
+fi
+if [[ -f "$APPS_DIR/mpv-notty.desktop" ]]; then
+    rm -f "$APPS_DIR/mpv-notty.desktop"
+    printf "  ${C_DIM}Removed desktop entry %s/mpv-notty.desktop${C_RESET}\n" "$APPS_DIR"
 fi
 
 echo ""
