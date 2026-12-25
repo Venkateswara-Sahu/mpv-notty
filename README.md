@@ -13,12 +13,17 @@ A lightweight, zero-bloat **mpv** setup for **Windows 10/11 & Linux (Wayland / X
 > **v2.0.0 — Modular ModernX Fork & Studio Obsidian & Platinum UI:** First-class modular ModernX fork (`scripts/modernx/{main,menu_ext,picker}.lua`, replacing brittle runtime patching and removing legacy standalone `scripts/modernx.lua` on upgrade), **Studio Obsidian & Platinum** cinema identity, **Command Palette (`Ctrl+K` / right-click `☰`)**, **stay-open menus & inline steppers** (`−` / `+` / wheel / `Shift+click` / hover `Reset`), **unified glass CC & Audio popovers** with 3-letter MKV vector flags & smart 0-sub footer, **1-click flattened Anime4K shader popover**, **Online Subtitles modal** with editable title pill, language chips & live click-to-preview, **Recently Watched progress bars**, **Bookmarks with inline delete**, **frosted glass Volume & Temporary Seek HUDs**, **A–B loop seekbar range highlight**, **raised subtitles**, and a **Studio Obsidian idle canvas**.
 
 <p align="center">
-  <img src="assets/player.png" alt="mpv-notty cinema playback UI" width="880" />
+  <img src="assets/player.png" alt="mpv-notty Studio Obsidian & Platinum playback UI with A-B loop and Volume HUD" width="880" />
 </p>
 
 <p align="center">
-  <img src="assets/menu.png" alt="mpv-notty in-player keyboard-navigable menu" width="435" />
-  <img src="assets/shaders.png" alt="mpv-notty Anime4K shader popover" width="435" />
+  <img src="assets/menu.png" alt="mpv-notty stay-open menu with switches, keycaps, and inline steppers" width="435" />
+  <img src="assets/palette.png" alt="mpv-notty Ctrl+K Command Palette with live search and switches" width="435" />
+</p>
+
+<p align="center">
+  <img src="assets/subtitles.png" alt="mpv-notty Online Subtitles modal with language chips and live preview" width="435" />
+  <img src="assets/shaders.png" alt="mpv-notty 1-click flattened Anime4K shader popover" width="435" />
 </p>
 
 ---
