@@ -1,9 +1,9 @@
 ﻿<#
 .SYNOPSIS
   mpv-notty installer for Windows 10/11 (x64) — Zero binaries committed to git.
-  Downloads pinned official upstream releases (shinchiro mpv, ModernX, thumbfast, autoload,
-  Anime4K Fast, mpv-menu-plugin), applies shared modernx_patches.json, compiles mpv-launcher.cs
-  locally, and installs cleanly.
+  Downloads pinned official upstream releases (shinchiro mpv, flag-assets + Fluent icons,
+  thumbfast, autoload, Anime4K Fast, mpv-menu-plugin), installs mpv-notty's modular ModernX UI,
+  compiles mpv-launcher.cs locally, and installs cleanly.
 
 .PARAMETER Mode
   Optional non-interactive mode: Portable | Standard | DefaultPlayer
@@ -26,30 +26,10 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $Headers = @{ "User-Agent" = "mpv-notty-installer" }
 
-# Pinned upstream commit SHAs (verified in CI against installer/modernx_patches.json)
+# Pinned upstream commit SHAs (verified in CI)
 $DesukaCommit    = "46cc91932dbbd7e18f8ba2509f12d858802ebb22"
 $ThumbfastCommit = "330d25ff55c749046051370a2afe5cd045e8f9fe"
 $AutoloadCommit  = "af4a2cd74959d5f734f3d772dae7362c661cf740"
-
-function Apply-ModernXPatches([string]$MxPath, [string]$ManifestPath, [string]$Platform = "windows") {
-    $mxText = [System.IO.File]::ReadAllText($MxPath, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
-    $manifest = [System.IO.File]::ReadAllText($ManifestPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    foreach ($p in $manifest) {
-        $plats = @($p.platforms)
-        if ($plats.Count -gt 0 -and -not ($plats -contains "all") -and -not ($plats -contains $Platform)) {
-            continue
-        }
-        $old = ([string]$p.old).Replace("`r`n", "`n")
-        $new = ([string]$p.new).Replace("`r`n", "`n")
-        $idx = $mxText.IndexOf($old, [System.StringComparison]::Ordinal)
-        if ($idx -ge 0) {
-            $mxText = $mxText.Substring(0, $idx) + $new + $mxText.Substring($idx + $old.Length)
-        } elseif ($mxText.IndexOf($new, [System.StringComparison]::Ordinal) -lt 0) {
-            Write-Host "  Warning: ModernX patch anchor not found ($($p.id))" -ForegroundColor Yellow
-        }
-    }
-    [System.IO.File]::WriteAllText($MxPath, $mxText, (New-Object System.Text.UTF8Encoding($false)))
-}
 
 Write-Host ""
 Write-Host "  ==========================================" -ForegroundColor DarkRed
@@ -102,7 +82,7 @@ $ScriptOptsDir = Join-Path $ConfigDir "script-opts"
 $ShadersDir    = Join-Path $ConfigDir "shaders"
 $FontsDir      = Join-Path $ConfigDir "fonts"
 $ToolsDir      = Join-Path $ConfigDir "tools"
-$TmpDir        = Join-Path $env:TEMP ("mpv_nocturne_dl_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
+$TmpDir        = Join-Path $env:TEMP ("mpv_notty_dl_" + [Guid]::NewGuid().ToString("N").Substring(0, 8))
 
 # Preserve any existing vanilla mpv config cleanly (Move-Item avoids leftover script conflicts like uosc/modernz)
 if ($Mode -ne "Portable" -and (Test-Path $ConfigDir)) {
@@ -136,9 +116,8 @@ try {
     # 2. Download pinned upstream scripts, UI, icons & Anime4K Fast shaders
     Write-Host "[2/6] Downloading ModernX UI, thumbfast, autoload, Anime4K Fast & mpv-menu-plugin..." -ForegroundColor Yellow
 
-    # ModernX (Desuka fork) + flag-assets + Fluent icons (pinned commit)
+    # Flag assets + Fluent icons (pinned commit)
     $desukaBase = "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/$DesukaCommit/portable_config"
-    curl.exe -L --fail --silent --show-error -o (Join-Path $ScriptsDir "modernx.lua") "$desukaBase/scripts/modernx.lua"
     curl.exe -L --fail --silent --show-error -o (Join-Path $ScriptsDir "flag-assets.lua") "$desukaBase/scripts/flag-assets.lua"
     curl.exe -L --fail --silent --show-error -o (Join-Path $FontsDir "fluent-system-icons.ttf") "$desukaBase/fonts/fluent-system-icons.ttf"
 
@@ -176,9 +155,13 @@ try {
         if ($f) { Copy-Item $f.FullName -Destination (Join-Path $ShadersDir $s) -Force }
     }
 
-    # 3. Apply shared ModernX enhancements from installer/modernx_patches.json
-    Write-Host "[3/6] Applying ModernX enhancements (live menu badges, keyboard nav & quality hook)..." -ForegroundColor Yellow
-    Apply-ModernXPatches -MxPath (Join-Path $ScriptsDir "modernx.lua") -ManifestPath (Join-Path $RepoRoot "installer\modernx_patches.json") -Platform "windows"
+    # 3. Install modular mpv-notty ModernX UI (remove any legacy modernx.lua)
+    Write-Host "[3/6] Installing modular ModernX UI (stay-open menus, inline steppers & glass picker)..." -ForegroundColor Yellow
+    $legacyMx = Join-Path $ScriptsDir "modernx.lua"
+    if (Test-Path $legacyMx) { Remove-Item $legacyMx -Force }
+    $mxDir = Join-Path $ScriptsDir "modernx"
+    New-Item -ItemType Directory -Force -Path $mxDir | Out-Null
+    Copy-Item "$RepoRoot\config\scripts\modernx\*" $mxDir -Force
 
     # 4. Copy mpv-notty configs, qol.lua, sub_helper.py & updater
     Write-Host "[4/6] Installing mpv-notty configs, theme, and QoL scripts..." -ForegroundColor Yellow
@@ -193,7 +176,6 @@ try {
     New-Item -ItemType Directory -Force -Path $instSub | Out-Null
     Copy-Item "$RepoRoot\installer\update-mpv.ps1" (Join-Path $instSub "update-mpv.ps1") -Force
     Copy-Item "$RepoRoot\installer\uninstall.ps1" (Join-Path $instSub "uninstall.ps1") -Force
-    Copy-Item "$RepoRoot\installer\modernx_patches.json" (Join-Path $instSub "modernx_patches.json") -Force
     Copy-Item "$RepoRoot\launcher\mpv-launcher.cs" (Join-Path $instSub "mpv-launcher.cs") -Force
 
     if ($useHighQuality) {

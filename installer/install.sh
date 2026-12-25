@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # install.sh — mpv-notty installer & safe updater for Linux (Wayland & X11)
-#   Zero binaries committed to git: fetches pinned official upstream releases
-#   (ModernX + flag-assets + Fluent icons, thumbfast, autoload, Anime4K Fast v4),
-#   applies shared installer/modernx_patches.json, and installs cleanly into
-#   ${XDG_CONFIG_HOME:-~/.config}/mpv + ~/.local/bin/mpv-notty.
+#   Zero binaries committed to git: fetches pinned official upstream assets
+#   (flag-assets + Fluent icons, thumbfast, autoload, Anime4K Fast v4), installs
+#   mpv-notty's modular ModernX UI (main.lua + menu_ext.lua + picker.lua) cleanly
+#   into ${XDG_CONFIG_HOME:-~/.config}/mpv + ~/.local/bin/mpv-notty.
 #
 #   Supports both cloned repos AND standalone one-line `curl | bash` installs.
 # ==============================================================================
@@ -13,7 +13,7 @@ set -euo pipefail
 NOTTY_REPO="Venkateswara-Sahu/mpv-notty"
 NOTTY_REF="main"
 
-# Pinned upstream commit SHAs (verified in CI against installer/modernx_patches.json)
+# Pinned upstream commit SHAs (verified in CI across all installers)
 DESUKA_COMMIT="46cc91932dbbd7e18f8ba2509f12d858802ebb22"
 THUMBFAST_COMMIT="330d25ff55c749046051370a2afe5cd045e8f9fe"
 AUTOLOAD_COMMIT="af4a2cd74959d5f734f3d772dae7362c661cf740"
@@ -56,8 +56,8 @@ Options:
                                   minimal: UI + scripts (skip Anime4K shaders)
   --gpu <laptop|dedicated>        laptop (default): cool, quiet, 4K-safe
                                   dedicated: enables profile=high-quality in mpv.conf
-  --theme <coral|amber|cyan|silver>
-                                  Accent palette for ModernX (default: coral)
+  --theme <platinum|amber|cyan|crimson>
+                                  Accent palette for ModernX (default: platinum)
   --ref <branch-or-tag>           Git ref to download when running via curl | bash (default: main)
   --no-launcher                   Skip installing ~/.local/bin/mpv-notty & desktop entry
   -h, --help                      Show this help message
@@ -102,7 +102,7 @@ while [[ $# -gt 0 ]]; do
             shift
             ;;
         --theme)
-            [[ $# -ge 2 ]] || { echo "Error: --theme requires a value (coral|amber|cyan|silver)" >&2; exit 1; }
+            [[ $# -ge 2 ]] || { echo "Error: --theme requires a value (platinum|amber|cyan|crimson)" >&2; exit 1; }
             THEME="$(echo "$2" | tr '[:upper:]' '[:lower:]')"
             shift 2
             ;;
@@ -140,8 +140,9 @@ if [[ -n "$GPU_PROFILE" && "$GPU_PROFILE" != "laptop" && "$GPU_PROFILE" != "dedi
     echo "Error: Invalid --gpu '$GPU_PROFILE' (expected: laptop or dedicated)" >&2
     exit 1
 fi
-if [[ -n "$THEME" && "$THEME" != "coral" && "$THEME" != "amber" && "$THEME" != "cyan" && "$THEME" != "silver" ]]; then
-    echo "Error: Invalid --theme '$THEME' (expected: coral, amber, cyan, or silver)" >&2
+if [[ "$THEME" == "silver" ]]; then THEME="platinum"; fi
+if [[ -n "$THEME" && "$THEME" != "platinum" && "$THEME" != "amber" && "$THEME" != "cyan" && "$THEME" != "crimson" ]]; then
+    echo "Error: Invalid --theme '$THEME' (expected: platinum, amber, cyan, or crimson)" >&2
     exit 1
 fi
 
@@ -175,7 +176,7 @@ REPO_ROOT=""
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
     CAND_ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
-    if [[ -f "$CAND_ROOT/config/VERSION" && -f "$CAND_ROOT/installer/modernx_patches.json" ]]; then
+    if [[ -f "$CAND_ROOT/config/VERSION" && -f "$CAND_ROOT/config/scripts/modernx/main.lua" ]]; then
         REPO_ROOT="$CAND_ROOT"
     fi
 fi
@@ -204,7 +205,7 @@ if [[ "$UPDATE_ONLY" -eq 1 ]]; then
         fi
     fi
     GPU_PROFILE="${GPU_PROFILE:-laptop}"
-    THEME="${THEME:-coral}"
+    THEME="${THEME:-platinum}"
 else
     if [[ -z "$MODE" ]]; then
         if [[ "$INTERACTIVE" -eq 1 ]]; then
@@ -237,20 +238,20 @@ else
         if [[ "$INTERACTIVE" -eq 1 ]]; then
             echo ""
             printf "${C_CYAN}Accent theme:${C_RESET}\n"
-            echo "  [1] Nocturne Coral   (Default — warm cinema vermilion)"
-            echo "  [2] Studio Amber     (Warm golden-amber)"
-            echo "  [3] Slate Cyan       (Cool minimalist teal-cyan)"
-            echo "  [4] Monochrome Silver (Distraction-free greyscale)"
+            echo "  [1] Studio Obsidian & Platinum (Default — neutral luminous silver)"
+            echo "  [2] Studio Amber               (Warm golden-amber)"
+            echo "  [3] Slate Cyan                 (Cool minimalist teal-cyan)"
+            echo "  [4] Cinema Crimson             (Warm cinema vermilion)"
             printf "Enter 1, 2, 3, or 4 [default: 1]: "
             read -r tpick || tpick=""
             case "$tpick" in
                 2) THEME="amber" ;;
                 3) THEME="cyan" ;;
-                4) THEME="silver" ;;
-                *) THEME="coral" ;;
+                4) THEME="crimson" ;;
+                *) THEME="platinum" ;;
             esac
         else
-            THEME="coral"
+            THEME="platinum"
         fi
     fi
 fi
@@ -307,7 +308,6 @@ else
 fi
 
 DESUKA_BASE="https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/$DESUKA_COMMIT/portable_config"
-curl -fsSL -o "$SCRIPTS_DIR/modernx.lua" "$DESUKA_BASE/scripts/modernx.lua"
 curl -fsSL -o "$SCRIPTS_DIR/flag-assets.lua" "$DESUKA_BASE/scripts/flag-assets.lua"
 curl -fsSL -o "$FONTS_DIR/fluent-system-icons.ttf" "$DESUKA_BASE/fonts/fluent-system-icons.ttf"
 
@@ -364,13 +364,14 @@ PY
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Patch ModernX cleanly using shared installer/modernx_patches.json
+# 2. Install modular mpv-notty ModernX UI (main.lua + menu_ext.lua + picker.lua)
 # ------------------------------------------------------------------------------
-printf "${C_YELLOW}[2/4] Applying ModernX enhancements (live menu badges, keyboard nav & quality hook)...${C_RESET}\n"
-python3 "$REPO_ROOT/installer/patch_modernx.py" \
-    "$SCRIPTS_DIR/modernx.lua" \
-    --manifest "$REPO_ROOT/installer/modernx_patches.json" \
-    --platform linux
+printf "${C_YELLOW}[2/4] Installing modular ModernX UI (stay-open menus, inline steppers & glass picker)...${C_RESET}\n"
+rm -f "$SCRIPTS_DIR/modernx.lua"
+mkdir -p "$SCRIPTS_DIR/modernx"
+cp -f "$REPO_ROOT/config/scripts/modernx/main.lua" "$SCRIPTS_DIR/modernx/main.lua"
+cp -f "$REPO_ROOT/config/scripts/modernx/menu_ext.lua" "$SCRIPTS_DIR/modernx/menu_ext.lua"
+cp -f "$REPO_ROOT/config/scripts/modernx/picker.lua" "$SCRIPTS_DIR/modernx/picker.lua"
 
 # ------------------------------------------------------------------------------
 # 3. Install Linux-adapted configs, scripts, single-instance launcher & uninstaller
@@ -389,9 +390,7 @@ cp -f "$REPO_ROOT/config/script-opts/autoload.conf" "$SCRIPT_OPTS_DIR/autoload.c
 cp -f "$REPO_ROOT/config/script-opts/select.conf" "$SCRIPT_OPTS_DIR/select.conf"
 cp -f "$REPO_ROOT/config/script-opts/thumbfast.conf" "$SCRIPT_OPTS_DIR/thumbfast.conf"
 cp -f "$REPO_ROOT/installer/uninstall.sh" "$INSTALLER_DIR/uninstall.sh"
-cp -f "$REPO_ROOT/installer/patch_modernx.py" "$INSTALLER_DIR/patch_modernx.py"
-cp -f "$REPO_ROOT/installer/modernx_patches.json" "$INSTALLER_DIR/modernx_patches.json"
-chmod +x "$INSTALLER_DIR/uninstall.sh" "$INSTALLER_DIR/patch_modernx.py"
+chmod +x "$INSTALLER_DIR/uninstall.sh"
 
 if [[ "$UPDATE_ONLY" -eq 0 || ! -f "$CONFIG_DIR/mpv.conf" ]]; then
     cp -f "$REPO_ROOT/config/linux/mpv.conf" "$CONFIG_DIR/mpv.conf"
@@ -456,15 +455,15 @@ palettes = {
         "window_controls_minmax_hover": "#7DD3FC",
         "toast_info_color": "#38BDF8",
     },
-    "silver": {
-        "seekbarfg_color": "#E5E5EA",
-        "seekbar_cache_color": "#6E6E78",
-        "chapter_marker_color": "#D1D1D6",
-        "chapter_marker_current_color": "#FFFFFF",
-        "hover_effect_color": "#FFFFFF",
-        "window_controls_close_hover": "#E85D4A",
-        "window_controls_minmax_hover": "#D1D1D6",
-        "toast_info_color": "#E5E5EA",
+    "crimson": {
+        "seekbarfg_color": "#E05252",
+        "seekbar_cache_color": "#8E3A3A",
+        "chapter_marker_color": "#E05252",
+        "chapter_marker_current_color": "#FCA5A5",
+        "hover_effect_color": "#F87171",
+        "window_controls_close_hover": "#F87171",
+        "window_controls_minmax_hover": "#FCA5A5",
+        "toast_info_color": "#E05252",
     },
 }
 

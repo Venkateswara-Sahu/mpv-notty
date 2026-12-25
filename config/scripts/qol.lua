@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "1.4.0"
+local NOTTY_VERSION = "2.0.0"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -181,7 +181,11 @@ local function short_filename(name, max_chars)
     return utf8_sub_chars(stem, keep) .. "…" .. ext
 end
 
-local function toast(kind, source, text, duration)
+local function toast(kind, source, text, duration, force)
+    -- Suppress trivial echo toasts when the user just clicked a stay-open toggle/stepper inside ModernX's menu
+    if not force and kind ~= "error" and kind ~= "warn" and mp.get_property_bool("user-data/modernx/silent-menu-click", false) then
+        return
+    end
     local msg = tostring(text or "")
     if msg:find("\n", 1, true) then
         local out = {}
@@ -197,6 +201,19 @@ local function toast(kind, source, text, duration)
     else
         mp.commandv("script-message-to", "modernx", "modernx-toast", kind, source, msg)
     end
+end
+
+local function mx_picker_ready()
+    return mp.get_property_bool("user-data/modernx/picker-ready", false)
+end
+
+local function open_mx_picker(payload)
+    local json = utils.format_json(payload)
+    if json then
+        mp.commandv("script-message-to", "modernx", "open-picker", json)
+        return true
+    end
+    return false
 end
 
 local function fmt_time(sec)
@@ -1209,12 +1226,13 @@ do
         if not key or not pos then return end
         local list = bookmarks[key] or {}
         local ch = mp.get_property("chapter-metadata/title") or ""
-        local label = ch ~= "" and (fmt_time(pos) .. " — " .. ch) or ("Scene at " .. fmt_time(pos))
+        local label = ch ~= "" and ch or ("Scene at " .. fmt_time(pos))
         list[#list + 1] = { time = pos, label = label }
         table.sort(list, function(a, b) return a.time < b.time end)
         bookmarks[key] = list
         write_json_file(bm_path, bookmarks)
-        toast("success", "qol-bm", "Bookmark saved: " .. label, 2.4)
+        local toast_lbl = ch ~= "" and (ch .. " (" .. fmt_time(pos) .. ")") or label
+        toast("success", "qol-bm", "Bookmark saved: " .. toast_lbl, 2.4)
     end)
 
     mp.add_key_binding(nil, "bookmark-list", function()
@@ -1224,8 +1242,17 @@ do
             toast("warn", "qol-bm", "No bookmarks for this video yet (press 'b' to save one)", 2.5)
             return
         end
+        if mx_picker_ready() and open_mx_picker({ mode = "bookmarks", items = list }) then
+            return
+        end
         local items = {}
-        for _, bm in ipairs(list) do items[#items + 1] = bm.label end
+        for _, bm in ipairs(list) do
+            local lbl = tostring(bm.label or "")
+            if not lbl:match("^%d+:%d%d") then
+                lbl = fmt_time(bm.time or 0) .. " — " .. lbl
+            end
+            items[#items + 1] = lbl
+        end
         mp_input.select({
             prompt = "Jump to Bookmark:",
             items = items,
@@ -1237,6 +1264,28 @@ do
                 end
             end,
         })
+    end)
+
+    mp.register_script_message("bookmark-jump-time", function(t_str)
+        local t = tonumber(t_str)
+        if not t then return end
+        mp.commandv("seek", t, "absolute", "exact")
+        toast("info", "qol-bm", "Jumped to " .. fmt_time(t), 2.0)
+    end)
+
+    mp.register_script_message("bookmark-delete-time", function(t_str)
+        local t = tonumber(t_str)
+        local key = current_key()
+        local list = key and bookmarks[key] or nil
+        if not t or not list then return end
+        for i, bm in ipairs(list) do
+            if math.abs((bm.time or 0) - t) < 0.05 then
+                table.remove(list, i)
+                break
+            end
+        end
+        if #list == 0 then bookmarks[key] = nil end
+        write_json_file(bm_path, bookmarks)
     end)
 
     mp.add_key_binding(nil, "bookmark-clear", function()
@@ -1518,28 +1567,47 @@ local function format_pretty_title(filename)
     s = strip_streaming_junk(s)
 
     -- TV/Anime S01E04 pattern
-    local before, sn, ep = s:match("^(.-)%s+[Ss](%d%d?)[%s%-]*[Ee](%d%d%d?)%f[%A]")
+    local before, sn, ep = s:match("^(.-)%s+[Ss](%d%d?)[%s%-]*[Ee](%d%d%d?)%f[%W]")
     if before and before ~= "" then
         before = before:gsub("[%(%s%-]+$", "")
         return string.format("%s — S%02dE%02d", before, tonumber(sn), tonumber(ep))
     end
 
     -- Anime "Title - 04" pattern
-    local abefore, aep = s:match("^(.-)%s+%-%s+(%d%d%d?)%f[%A]")
+    local abefore, aep = s:match("^(.-)%s+%-%s+(%d%d%d?)%f[%W]")
     if abefore and abefore ~= "" and tonumber(aep) and tonumber(aep) < 1900 then
         abefore = abefore:gsub("[%(%s%-]+$", "")
         return string.format("%s — Ep %02d", abefore, tonumber(aep))
     end
 
     -- Movie "Title (2008)" or "Title 2008 1080p..."
-    local s_padded = s .. " "
-    local mbefore, yr = s_padded:match("^(.-)%s+%((20%d%d)%)%s")
-    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+%((19%d%d)%)%s") end
-    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+(20%d%d)%s") end
-    if not mbefore then mbefore, yr = s_padded:match("^(.-)%s+(19%d%d)%s") end
-    if mbefore and #mbefore >= 2 then
-        mbefore = mbefore:gsub("[%(%s%-]+$", "")
-        return string.format("%s (%s)", mbefore, yr)
+    -- Pick the last plausible release year (1920..2035) before any quality/codec token
+    -- that leaves a non-empty title prefix (fixes "Blade Runner 2049 2017", "1917 2019",
+    -- "2001 A Space Odyssey 1968").
+    local lower_q = s:lower()
+    local q_cut = #s + 1
+    for _, tok in ipairs({
+        " 2160p", " 1080p", " 720p", " 480p", " bluray", " bdrip", " brrip",
+        " webrip", " web-dl", " webdl", " hdtv", " remux", " x264", " x265", " hevc", " 10bit"
+    }) do
+        local pos = lower_q:find(tok, 1, true)
+        if pos and pos < q_cut then q_cut = pos end
+    end
+    local search_head = s:sub(1, q_cut - 1) .. " "
+    local best_before, best_yr = nil, nil
+    local scan_pos = 1
+    while true do
+        local m_start, _, y_str = search_head:find("%s+%(?([12][09]%d%d)%)?%s", scan_pos)
+        if not m_start then break end
+        local y_num = tonumber(y_str)
+        local prefix = search_head:sub(1, m_start - 1):gsub("[%(%s%-]+$", "")
+        if y_num and y_num >= 1920 and y_num <= 2035 and #prefix >= 2 then
+            best_before, best_yr = prefix, y_str
+        end
+        scan_pos = m_start + 1
+    end
+    if best_before and best_yr then
+        return string.format("%s (%s)", best_before, best_yr)
     end
 
     -- Strip trailing quality/codec tags if no year/episode matched
@@ -1581,6 +1649,49 @@ do
         mp.set_property("force-media-title", "")
     end)
     mp.add_hook("on_preloaded", 50, apply_clean_title)
+
+    -- Lightweight progress history (powers ModernX Recently Watched timestamps)
+    local prog_path = mp.command_native({ "expand-path", "~~/progress_history.json" })
+    local prog_hist = read_json_file(prog_path) or {}
+    local active_prog_key, active_prog_title, active_prog_pos, active_prog_dur = nil, nil, 0, 0
+
+    local function save_progress_snapshot()
+        if not active_prog_key or active_prog_key == "" then return end
+        local pos = mp.get_property_number("time-pos", active_prog_pos) or active_prog_pos or 0
+        local dur = mp.get_property_number("duration", active_prog_dur) or active_prog_dur or 0
+        local title = mp.get_property("media-title") or active_prog_title or active_prog_key
+        prog_hist[active_prog_key] = {
+            title = title,
+            pos = math.floor(pos + 0.5),
+            dur = math.floor(dur + 0.5),
+            ts = os.time(),
+        }
+        local keys = {}
+        for k, v in pairs(prog_hist) do
+            if type(v) == "table" then keys[#keys + 1] = { k = k, ts = tonumber(v.ts) or 0 }
+            else prog_hist[k] = nil end
+        end
+        if #keys > 40 then
+            table.sort(keys, function(a, b) return a.ts > b.ts end)
+            for i = 41, #keys do prog_hist[keys[i].k] = nil end
+        end
+        write_json_file(prog_path, prog_hist)
+    end
+
+    mp.register_event("file-loaded", function()
+        local raw = mp.get_property("path") or ""
+        if raw == "" then return end
+        active_prog_key = normalize_path(raw) or raw
+        active_prog_title = mp.get_property("media-title") or mp.get_property("filename") or raw
+        active_prog_dur = mp.get_property_number("duration", 0) or 0
+        active_prog_pos = mp.get_property_number("time-pos", 0) or 0
+        save_progress_snapshot()
+    end)
+    mp.observe_property("time-pos", "number", function(_, v) if v and v >= 0 then active_prog_pos = v end end)
+    mp.observe_property("duration", "number", function(_, v) if v and v > 0 then active_prog_dur = v end end)
+    mp.observe_property("pause", "bool", function(_, paused) if paused and active_prog_key then save_progress_snapshot() end end)
+    mp.register_event("end-file", save_progress_snapshot)
+    mp.register_event("shutdown", save_progress_snapshot)
 end
 
 -- =============================================================================
@@ -1646,6 +1757,27 @@ do
         end
 
         local short_dir = (dir == "/") and "/" or (dir:match("([^\\/]+)$") or dir)
+        if mx_picker_ready() then
+            local modal_entries = {}
+            for i, e in ipairs(entries) do
+                local ext = e.kind == "file" and ((e.path:match("%.([^%.]+)$") or ""):upper()) or nil
+                local clean_lbl = labels[i]:gsub("^⬆%s+", "↑  "):gsub("^📁%s+", ""):gsub("^▶%s+", ""):gsub("^🎬%s+", ""):gsub("%s+%[[%w]+%]$", "")
+                modal_entries[#modal_entries + 1] = {
+                    kind = e.kind,
+                    path = e.path,
+                    label = clean_lbl,
+                    ext = ext,
+                    current = (e.kind == "file" and path_key(e.path) == path_key(cur_path)),
+                }
+            end
+            if open_mx_picker({
+                mode = "browse",
+                title = "Folder: " .. short_dir,
+                dir = dir,
+                entries = modal_entries,
+            }) then return end
+        end
+
         mp_input.select({
             prompt = "Folder: " .. short_dir .. "  ",
             items = labels,
@@ -1660,6 +1792,15 @@ do
             end,
         })
     end
+
+    mp.register_script_message("browse-open", function(kind, path)
+        if not path or path == "" then return end
+        if kind == "dir" then
+            mp.add_timeout(0.03, function() browse_dir(path) end)
+        else
+            mp.commandv("loadfile", path, "replace")
+        end
+    end)
 
     mp.add_key_binding(nil, "browse-folder", function()
         browse_dir(get_start_dir())
@@ -1770,6 +1911,20 @@ do
         })
     end
 
+    local function download_sub_index(idx_num, vid)
+        if not idx_num or not vid or vid == "" then return end
+        toast("info", "qol-subdl", "Downloading subtitle...", 8.0, true)
+        run_sub_helper({ "download", tostring(idx_num), vid }, function(dl, dl_err)
+            if dl_err or not dl or not dl.path then
+                toast("error", "qol-subdl", dl_err or "Download failed", 3.5, true)
+                return
+            end
+            mp.commandv("sub-add", dl.path, "select")
+            mp.set_property_bool("sub-visibility", true)
+            toast("success", "qol-subdl", "Subtitle loaded: " .. short_filename(dl.name or "saved", 44), 3.2, true)
+        end)
+    end
+
     search_subtitles_interactive = function(custom_query)
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then
@@ -1781,9 +1936,9 @@ do
         local langs = get_preferred_sub_langs()
         searching = true
         if custom_query and custom_query ~= "" then
-            toast("info", "qol-subdl", 'Searching subtitles (' .. langs .. ') for "' .. short_text(custom_query, 28) .. '"...', 8.0)
+            toast("info", "qol-subdl", 'Searching subtitles (' .. langs .. ') for "' .. short_text(custom_query, 28) .. '"...', 8.0, true)
         else
-            toast("info", "qol-subdl", "Searching online subtitles (" .. langs .. ")...", 8.0)
+            toast("info", "qol-subdl", "Searching online subtitles (" .. langs .. ")...", 8.0, true)
         end
 
         local helper_args = { "search", vid, langs }
@@ -1795,12 +1950,26 @@ do
             searching = false
             if err then
                 local is_api_err = type(data) == "table" and data.api_error
-                toast(is_api_err and "error" or "warn", "qol-subdl", err, 3.8)
+                toast(is_api_err and "error" or "warn", "qol-subdl", err, 3.8, true)
                 return
             end
-            if not data or not data.results or #data.results == 0 then
-                local q = (data and data.query and data.query ~= "") and data.query or (custom_query or "")
-                mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
+            local results = (data and type(data.results) == "table") and data.results or {}
+            local q = (data and data.query and data.query ~= "") and data.query or (custom_query or "")
+            local eff_lang = (data and data.lang and data.lang ~= "") and data.lang or langs
+            mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
+
+            if mx_picker_ready() and open_mx_picker({
+                mode = "sub_search",
+                title = "Online Subtitles",
+                query = q,
+                lang = search_lang_override or "",
+                vid = vid,
+                results = results,
+            }) then
+                return
+            end
+
+            if #results == 0 then
                 toast("warn", "qol-subdl",
                     q ~= "" and ('No ' .. langs .. ' matches for "' .. short_text(q, 28) .. '" — type title to retry')
                     or "No matching subtitles found — type title to retry", 3.5)
@@ -1808,23 +1977,22 @@ do
                 return
             end
             local labels = {}
-            for _, r in ipairs(data.results) do
+            for _, r in ipairs(results) do
                 labels[#labels + 1] = r.label
             end
             local custom_title_idx = #labels + 1
             labels[custom_title_idx] = "Search with a different title..."
             local change_lang_idx = #labels + 1
-            labels[change_lang_idx] = "Change search language (current: " .. (data.lang or langs) .. ")..."
-            mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-subdl")
+            labels[change_lang_idx] = "Change search language (current: " .. eff_lang .. ")..."
             mp_input.select({
-                prompt = (data.query and data.query ~= "")
-                    and ('Subtitles [' .. (data.lang or langs) .. '] for "' .. short_text(data.query, 28) .. '":')
+                prompt = (q ~= "")
+                    and ('Subtitles [' .. eff_lang .. '] for "' .. short_text(q, 28) .. '":')
                     or "Select Subtitle to Download:",
                 items = labels,
                 submit = function(idx)
                     if idx == custom_title_idx then
                         mp.add_timeout(0.05, function()
-                            prompt_custom_sub_search(data.query or custom_query or "", "Search subtitles for: ")
+                            prompt_custom_sub_search(q, "Search subtitles for: ")
                         end)
                         return
                     elseif idx == change_lang_idx then
@@ -1833,22 +2001,29 @@ do
                         end)
                         return
                     end
-                    local picked = data.results[idx]
+                    local picked = results[idx]
                     if not picked then return end
-                    toast("info", "qol-subdl", "Downloading subtitle...", 8.0)
-                    run_sub_helper({ "download", tostring(picked.index), vid }, function(dl, dl_err)
-                        if dl_err or not dl or not dl.path then
-                            toast("error", "qol-subdl", dl_err or "Download failed", 3.5)
-                            return
-                        end
-                        mp.commandv("sub-add", dl.path, "select")
-                        mp.set_property_bool("sub-visibility", true)
-                        toast("success", "qol-subdl", "Subtitle loaded: " .. short_filename(dl.name or "saved", 44), 3.2)
-                    end)
+                    download_sub_index(picked.index, vid)
                 end,
             })
         end)
     end
+
+    mp.register_script_message("sub-search-run", function(lang, query)
+        if lang == "__DEFAULT__" then
+            search_lang_override = nil
+        elseif lang and lang ~= "" then
+            search_lang_override = lang
+        end
+        search_subtitles_interactive((query and query ~= "") and query or nil)
+    end)
+
+    mp.register_script_message("sub-download-index", function(idx_str, vid)
+        local idx_num = tonumber(idx_str)
+        if idx_num and vid and vid ~= "" then
+            download_sub_index(idx_num, vid)
+        end
+    end)
 
     local local_sub_exts = { srt = true, ass = true, ssa = true, vtt = true, sub = true, sup = true, idx = true }
     local local_vid_exts = {
@@ -2172,34 +2347,40 @@ end
 -- 15. Built-in Keyboard Shortcuts Cheat Sheet (F1)
 -- =============================================================================
 do
-    local shortcuts = {
-        "Space              Play / Pause",
-        "f / Double-Click   Toggle Fullscreen",
-        is_windows
-            and "Right-Click        Native Windows 11 Menu"
-            or  "Right-Click        ModernX Menu (☰)",
-        "Ctrl+O             Open Video File",
-        "Ctrl+V             Open YouTube / Web URL from Clipboard",
-        "Alt+Q              Switch YouTube / Web Stream Quality",
-        "Shift+P            Browse Folders & Pick Video",
-        "h                  Recently Watched History",
-        "← / →              Seek ±5s  (hold Shift for ±30s)",
-        "Ctrl+Z / Ctrl+Y    Undo / Redo Accidental Seek",
-        "k                  Skip Anime Intro (+85s)",
-        "Ctrl+Shift+S       Search & Download Subtitles Online",
-        "Ctrl+Shift+O       Load External Subtitle File",
-        "v / z / x / Z      Toggle Subs / Sync ±0.1s (Alt+z/x ±1s) / Reset",
-        "Shift+G / Shift+F  Bigger / Smaller Subtitles",
-        "n                  Cycle Audio Presets (Night / Voice / Bass)",
-        "Ctrl+1 / 2 / 0     Anime4K Crisp / Soft / Off",
-        "d                  Toggle Debanding (Fix Color Banding)",
-        "b / Shift+B        Save Scene Bookmark / Jump to Bookmark",
-        "s / Shift+S        Organized Screenshot (With / Without Subs)",
-        "l                  Set A-B Loop (then Capture > Export MP4 / GIF)",
-        "Shift+I            Toggle Stats Overlay",
+    local shortcuts_pairs = {
+        { key = "Ctrl+K",          desc = "Command Palette (Fuzzy-Search Everything)" },
+        { key = "Space",           desc = "Play / Pause" },
+        { key = "f / Dbl-Click",   desc = "Toggle Fullscreen" },
+        { key = "Right-Click",     desc = is_windows and "Native Windows 11 Menu" or "ModernX Menu (☰)" },
+        { key = "Ctrl+O",          desc = "Open Video File" },
+        { key = "Ctrl+V",          desc = "Open YouTube / Web URL from Clipboard" },
+        { key = "Alt+Q",           desc = "Switch YouTube / Web Stream Quality" },
+        { key = "Shift+P",         desc = "Browse Folders & Pick Video" },
+        { key = "h",               desc = "Recently Watched History" },
+        { key = "← / →",           desc = "Seek ±5s  (hold Shift for ±30s)" },
+        { key = "Ctrl+Z / Ctrl+Y", desc = "Undo / Redo Accidental Seek" },
+        { key = "k",               desc = "Skip Anime Intro (+85s)" },
+        { key = "Ctrl+Shift+S",    desc = "Search & Download Subtitles Online" },
+        { key = "Ctrl+Shift+O",    desc = "Load External Subtitle File" },
+        { key = "v / z / x / Z",   desc = "Toggle Subs / Sync ±0.1s (Alt+z/x ±1s) / Reset" },
+        { key = "Shift+G / F",     desc = "Bigger / Smaller Subtitles" },
+        { key = "n",               desc = "Cycle Audio Presets (Night / Voice / Bass)" },
+        { key = "Ctrl+1 / 2 / 0",  desc = "Anime4K Crisp / Soft / Off" },
+        { key = "d",               desc = "Toggle Debanding (Fix Color Banding)" },
+        { key = "b / Shift+B",     desc = "Save Scene Bookmark / Jump to Bookmark" },
+        { key = "s / Shift+S",     desc = "Organized Screenshot (With / Without Subs)" },
+        { key = "l",               desc = "Set A-B Loop (then Capture > Export MP4 / GIF)" },
+        { key = "Shift+I",         desc = "Toggle Stats Overlay" },
     }
 
     mp.add_key_binding(nil, "show-shortcuts", function()
+        if mx_picker_ready() and open_mx_picker({ mode = "shortcuts", items = shortcuts_pairs }) then
+            return
+        end
+        local shortcuts = {}
+        for _, sc in ipairs(shortcuts_pairs) do
+            shortcuts[#shortcuts + 1] = string.format("%-18s %s", sc.key, sc.desc)
+        end
         mp_input.select({
             prompt = "Keyboard Shortcuts (type to filter, Esc to close):",
             items = shortcuts,
@@ -2328,38 +2509,52 @@ do
         return options
     end
 
+    local function apply_quality_choice(url, chosen)
+        if not url or not chosen then return end
+        local pos = mp.get_property_number("time-pos", 0)
+        local was_paused = mp.get_property_bool("pause", false)
+        switching_url = url
+        mp.set_property("ytdl-format", chosen.fmt)
+        toast("info", "qol-qual", "Switching stream to " .. chosen.label .. "...", 3.5, true)
+        local opts = { pause = was_paused and "yes" or "no" }
+        if pos and pos > 2 then
+            opts.start = string.format("%.1f", pos)
+        end
+        mp.command_native({ "loadfile", url, "replace", -1, opts })
+    end
+
     local function show_quality_picker(url, options)
         local cur_h = mp.get_property_number("video-params/h", 0)
         local cur_fps = mp.get_property_number("container-fps", 0)
         local labels = {}
+        local modal_opts = {}
         for _, opt in ipairs(options) do
-            local mark = ""
+            local is_cur = false
             if opt.height > 0 and opt.height == cur_h then
                 local fps_match = (opt.fps >= 50 and cur_fps >= 50) or (opt.fps < 50 and cur_fps < 50)
-                if fps_match then mark = "  ★ Current" end
+                if fps_match then is_cur = true end
             end
-            labels[#labels + 1] = opt.label .. mark
+            labels[#labels + 1] = opt.label .. (is_cur and "  ★ Current" or "")
+            modal_opts[#modal_opts + 1] = { label = opt.label, current = is_cur }
+        end
+
+        if mx_picker_ready() and open_mx_picker({ mode = "quality", url = url, options = modal_opts }) then
+            return
         end
 
         mp_input.select({
             prompt = "Stream Quality:",
             items = labels,
-            submit = function(idx)
-                local chosen = options[idx]
-                if not chosen then return end
-                local pos = mp.get_property_number("time-pos", 0)
-                local was_paused = mp.get_property_bool("pause", false)
-                switching_url = url
-                mp.set_property("ytdl-format", chosen.fmt)
-                toast("info", "qol-qual", "Switching stream to " .. chosen.label .. "...", 3.5)
-                local opts = { pause = was_paused and "yes" or "no" }
-                if pos and pos > 2 then
-                    opts.start = string.format("%.1f", pos)
-                end
-                mp.command_native({ "loadfile", url, "replace", -1, opts })
-            end,
+            submit = function(idx) apply_quality_choice(url, options[idx]) end,
         })
     end
+
+    mp.register_script_message("quality-pick", function(idx_str)
+        local idx = tonumber(idx_str)
+        if idx and cached_url and cached_options and cached_options[idx] then
+            apply_quality_choice(cached_url, cached_options[idx])
+        end
+    end)
 
     mp.add_key_binding(nil, "stream-quality", function()
         local url = mp.get_property("path") or ""

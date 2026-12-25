@@ -1,26 +1,26 @@
 # Accent Themes for mpv-notty
 
-**Nocturne Coral** is active by default in `config/script-opts/modernx.conf`.
+**Studio Obsidian & Platinum** is active by default in `config/script-opts/modernx.conf`. All glass cards, badges, switches, and hover pills inherit your `modernx.conf` colors dynamically (with automatic light/dark text contrast calculation).
 
-- **Linux (at install time):** Pick a theme interactively in `./installer/install.sh`, or pass `--theme coral|amber|cyan|silver` directly (for example: `./installer/install.sh --yes --theme cyan`).
-- **Switch anytime (Linux & Windows):** Replace the `# Palette` block in your installed `modernx.conf` with any of the palettes below:
+- **Linux (at install time):** Pick a theme interactively in `./installer/install.sh`, or pass `--theme platinum|amber|cyan|crimson` directly (for example: `./installer/install.sh --yes --theme cyan`).
+- **Switch anytime (Linux & Windows):** Replace the `# Studio Obsidian & Platinum Palette` lines in your installed `modernx.conf` with any of the palettes below:
   - **Linux:** `~/.config/mpv/script-opts/modernx.conf` *(or `${XDG_CONFIG_HOME}/mpv/script-opts/modernx.conf`)*
   - **Windows (Standard / DefaultPlayer):** `%APPDATA%\mpv\script-opts\modernx.conf`
   - **Windows (Portable):** `<portable-folder>\portable_config\script-opts\modernx.conf`
 
 ---
 
-## 1. Nocturne Coral *(Default — `--theme coral`)*
-Warm cinema vermilion on matte obsidian surfaces.
+## 1. Studio Obsidian & Platinum *(Default — `--theme platinum`)*
+Deep studio obsidian glass with neutral luminous platinum accents that never clash with film color grading.
 ```ini
-seekbarfg_color=#E85D4A
-seekbar_cache_color=#9E4A40
-chapter_marker_color=#E85D4A
-chapter_marker_current_color=#F5C4B8
-hover_effect_color=#F27D6B
-window_controls_close_hover=#E85D4A
-window_controls_minmax_hover=#F29E8E
-toast_info_color=#E85D4A
+seekbarfg_color=#ECEEF2
+seekbar_cache_color=#585C6B
+chapter_marker_color=#ECEEF2
+chapter_marker_current_color=#FFFFFF
+hover_effect_color=#FFFFFF
+window_controls_close_hover=#F87171
+window_controls_minmax_hover=#FFFFFF
+toast_info_color=#ECEEF2
 ```
 
 ## 2. Studio Amber *(`--theme amber`)*
@@ -31,13 +31,13 @@ seekbar_cache_color=#9E6D25
 chapter_marker_color=#F0A538
 chapter_marker_current_color=#FCE2B8
 hover_effect_color=#F5BE62
-window_controls_close_hover=#E85D4A
+window_controls_close_hover=#F87171
 window_controls_minmax_hover=#F5BE62
 toast_info_color=#F0A538
 ```
 
 ## 3. Slate Cyan *(`--theme cyan`)*
-Cool minimalist teal-cyan on deep charcoal.
+Cool minimalist teal-cyan on deep obsidian.
 ```ini
 seekbarfg_color=#38BDF8
 seekbar_cache_color=#1D6B8E
@@ -49,17 +49,17 @@ window_controls_minmax_hover=#7DD3FC
 toast_info_color=#38BDF8
 ```
 
-## 4. Monochrome Silver *(`--theme silver`)*
-Ultra-clean distraction-free cinema greyscale.
+## 4. Cinema Crimson *(`--theme crimson`)*
+Warm cinema vermilion accent on deep obsidian surfaces.
 ```ini
-seekbarfg_color=#E5E5EA
-seekbar_cache_color=#6E6E78
-chapter_marker_color=#D1D1D6
-chapter_marker_current_color=#FFFFFF
-hover_effect_color=#FFFFFF
-window_controls_close_hover=#E85D4A
-window_controls_minmax_hover=#D1D1D6
-toast_info_color=#E5E5EA
+seekbarfg_color=#E05252
+seekbar_cache_color=#8E3A3A
+chapter_marker_color=#E05252
+chapter_marker_current_color=#FCA5A5
+hover_effect_color=#F87171
+window_controls_close_hover=#F87171
+window_controls_minmax_hover=#FCA5A5
+toast_info_color=#E05252
 ```
 
 ---
@@ -107,4 +107,4 @@ On Linux desktops (Hyprland, KDE Plasma, Sway, Niri, CachyOS, etc.), you can syn
    toast_text_color={{colors.on_surface.default.hex}}
    ```
 
-Now every wallpaper change updates both the mpv canvas, ModernX OSC, menus, and toast cards automatically!
+Now every wallpaper change updates the mpv canvas, ModernX OSC, menus, glass pickers, HUDs, and toast cards automatically!

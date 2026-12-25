@@ -54,16 +54,16 @@ cd mpv-notty
 - Automatically moves any existing non-notty config to `mpv-backup-before-notty-<timestamp>` so `uninstall.sh` can restore it in one step (re-installs/updates back up to `mpv-notty-backup-<timestamp>` so they never shadow your original pre-notty backup).
 - Supports non-interactive flags:
   ```bash
-  ./installer/install.sh --yes --mode full --gpu laptop --theme coral
+  ./installer/install.sh --yes --mode full --gpu laptop --theme platinum
   ```
-  - `-u, --update` — safe update mode (updates scripts, pinned ModernX UI, `input.conf` & launcher while preserving your `mpv.conf`, `modernx.conf`, themes, watch history & preferences)
+  - `-u, --update` — safe update mode (updates managed scripts, modular ModernX UI `scripts/modernx/{main,menu_ext,picker}.lua`, `input.conf` & launcher, and removes legacy `scripts/modernx.lua`, while preserving your `mpv.conf`, `modernx.conf`, themes, watch history & preferences)
   - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
   - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
-  - `--theme coral|amber|cyan|silver`
+  - `--theme platinum|amber|cyan|crimson`
   - `--no-launcher` — skip installing `~/.local/bin/mpv-notty` and `.desktop` entry
 
 #### Linux vs. Windows Differences
-- **Right-click menu:** Linux uses ModernX's arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) with live ON/OFF pills, active radio dots, and submenu status badges plus mpv's built-in `select/*` pickers instead of the Windows-only Win32 `mpv-menu-plugin`. *(Windows users get these live indicators inside the ModernX `☰` menu too, alongside the native Win11 menu.)*
+- **Right-click menu & Command Palette:** Linux uses ModernX's stay-open, arrow-key navigable **`☰` menu** on right-click (`script-message-to modernx toggle-adv-menu`) with capsule toggles, radio dots, inline steppers (`−`/`+`/wheel/`Shift+click`/hover `Reset`), and submenu status badges alongside the native **`Ctrl+K` Command Palette** (or right-click `☰`) and glass pickers instead of the Windows-only Win32 `mpv-menu-plugin`. *(Windows users get the full modular ModernX `☰` menu, inline steppers, and glass pickers too, alongside the native Win11 menu.)*
 - **File dialogs & clipboard:** `Ctrl+O` / `Ctrl+Shift+O` / `Ctrl+Shift+A` use `kdialog` with automatic fallback to `zenity`; `Ctrl+V` uses `wl-paste` on Wayland with automatic fallback to `xclip` / `xsel` on X11.
 - **Single-instance & IPC:** `~/.local/bin/mpv-notty` reuses an open window via a private per-user Unix socket (`$XDG_RUNTIME_DIR/mpv-notty-<uid>.sock`); pass `--new-window` for a second independent window.
 - **Video backend:** Uses `vo=gpu-next`, `gpu-api=vulkan`, `hwdec=auto-safe`, and auto-detected system sans-serif fonts (`Inter`, `Noto Sans`, `DejaVu Sans`, or `Liberation Sans`).
@@ -148,9 +148,9 @@ target-colorspace-hint=yes
 
 ## 5. Switching Accent Themes
 
-**Nocturne Coral** is active by default.
-- **Linux (at install time):** Pass `--theme coral|amber|cyan|silver` to `./installer/install.sh` (or pick interactively).
-- **Switch anytime (Linux & Windows):** Copy the 8 color lines for **Studio Amber**, **Slate Cyan**, or **Monochrome Silver** from [themes/README.md](../themes/README.md) into:
+**Studio Obsidian & Platinum** is active by default (deep obsidian `#101014` glass with luminous `#ECEEF2` platinum accents, plus semantic emerald/amber/crimson reserved strictly for meaning).
+- **Linux (at install time):** Pass `--theme platinum|amber|cyan|crimson` to `./installer/install.sh` (or pick interactively).
+- **Switch anytime (Linux & Windows):** Copy the 8 color lines for **Studio Amber**, **Slate Cyan**, or **Cinema Crimson** (or configure dynamic **Matugen / Pywal** syncing) from [themes/README.md](../themes/README.md) into:
   - **Linux:** `~/.config/mpv/script-opts/modernx.conf`
   - **Windows:** `%APPDATA%\mpv\script-opts\modernx.conf` *(or `portable_config\script-opts\modernx.conf`)*
 
@@ -160,7 +160,7 @@ target-colorspace-hint=yes
 
 ### Checking & Updating
 - **Check for updates:** Inside mpv, click **System → Check for Updates** — checks `mpv-notty` GitHub releases *(and `shinchiro` mpv builds in parallel on Windows)* without interrupting playback.
-- **Update safely on Windows:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first, refreshes pinned ModernX UI patches, and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
+- **Update safely on Windows:** Click **System → Update mpv & Config Now** — saves your current playback spot, updates the `mpv` binary, and asks `[y/N]` before touching `mpv-notty` scripts (so mpv-only updaters stay untouched). When updating configs, it creates a timestamped backup first, refreshes the modular `scripts/modernx/` UI (removing legacy `scripts/modernx.lua`), and **preserves** your personal `mpv.conf`, `modernx.conf`, `qol_prefs.json`, and bookmarks.
 - **Update safely on Linux:** Update `mpv` through your distro package manager (`pacman`, `apt`, `dnf`), then run `./installer/install.sh --update` (or `curl -fsSL https://raw.githubusercontent.com/Venkateswara-Sahu/mpv-notty/main/installer/install.sh | bash -s -- --update`). It creates a `mpv-notty-backup-*` snapshot first and **preserves** your `mpv.conf`, `modernx.conf`, Matugen/custom themes, watch history, bookmarks, and preferences.
 - **Optional Discord Rich Presence *(Windows & Linux)*:** Toggle **System → Discord Rich Presence** (OFF by default, zero background overhead when disabled; supports native, Flatpak, and Snap Discord sockets on Linux). Make sure *"Display current activity as a status message"* is enabled in Discord's **Settings → Activity Privacy**.
 

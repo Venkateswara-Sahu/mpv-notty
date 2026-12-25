@@ -46,6 +46,24 @@ LANG3_TO_SUBDL = {
     "dan": "DA", "ben": "BN", "tam": "TA", "tel": "TE", "urd": "UR",
     "may": "MS", "per": "FA",
 }
+
+# ISO-639-2 (OpenSubtitles 3-letter) -> standard ISO-639-1 / BCP-47 tag for saved subtitle filenames
+LANG3_TO_ISO1 = {
+    "eng": "en", "spa": "es", "spl": "es-419", "hin": "hi",
+    "fre": "fr", "fra": "fr", "ger": "de", "deu": "de",
+    "por": "pt", "pob": "pt-BR", "ita": "it", "jpn": "ja",
+    "kor": "ko", "chi": "zh", "zho": "zh", "zht": "zh-TW",
+    "ara": "ar", "rus": "ru", "tur": "tr", "pol": "pl",
+    "dut": "nl", "nld": "nl", "ind": "id", "vie": "vi",
+    "tha": "th", "swe": "sv", "ukr": "uk", "rum": "ro", "ron": "ro",
+    "cze": "cs", "ces": "cs", "gre": "el", "ell": "el",
+    "heb": "he", "hun": "hu", "fin": "fi", "nor": "no", "nob": "nb",
+    "dan": "da", "ben": "bn", "tam": "ta", "tel": "te", "urd": "ur",
+    "may": "ms", "msa": "ms", "per": "fa", "fas": "fa",
+    "slo": "sk", "slk": "sk", "bul": "bg", "srp": "sr", "hrv": "hr",
+    "slv": "sl", "mac": "mk", "mkd": "mk", "cat": "ca",
+    "baq": "eu", "eus": "eu", "glg": "gl", "fil": "fil", "tgl": "tl",
+}
 CACHE_DIR = Path(tempfile.gettempdir()) / "mpv_sub_helper"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 SEARCH_CACHE = CACHE_DIR / "last_search.json"
@@ -250,8 +268,21 @@ def parse_media_name(filename: str, is_path: bool = True):
                 episode = int(m.group(1))
                 clean = clean[:m.start()]
 
-    # Year (1920..2039), including optional surrounding parentheses like "(2021)"
-    ym = re.search(r"\(?\b((?:19|20)\d{2})\b\)?", clean)
+    # Year (1920..2035), including optional surrounding parentheses like "(2021)".
+    # Pick the last plausible release year before any codec/quality marker that still
+    # leaves a non-empty title prefix (so "Blade Runner 2049 2017", "1917 2019", and
+    # "2001 A Space Odyssey 1968" keep the title numbers intact).
+    q_match = re.search(
+        r"\b(2160p|1080p|720p|480p|bluray|bdrip|brrip|webrip|web[\s-]?dl|hdtv|remux|"
+        r"10bit|8bit|x264|x265|h[\s.]?264|h[\s.]?265|hevc|av1|ddp|aac|dts|truehd|atmos|hdr|dv)\b",
+        clean, flags=re.IGNORECASE,
+    )
+    year_search_end = q_match.start() if q_match else len(clean)
+    ym = None
+    for cand in re.finditer(r"\(?\b((?:19|20)\d{2})\b\)?", clean[:year_search_end]):
+        yr_num = int(cand.group(1))
+        if 1920 <= yr_num <= 2035 and clean[:cand.start()].strip(" -_–—("):
+            ym = cand
     if ym:
         year = ym.group(1)
         clean = clean[:ym.start()]
@@ -585,8 +616,8 @@ def download_and_save(item: dict, video_path: str, lang3: str) -> str:
         raise RuntimeError("Downloaded subtitle was empty")
 
     vp = Path(video_path)
-    lang2 = lang3[:2]
-    out_name = f"{vp.stem}.{lang2}.{ext}"
+    lang_code = LANG3_TO_ISO1.get((lang3 or "eng").lower(), (lang3 or "en")[:2].lower())
+    out_name = f"{vp.stem}.{lang_code}.{ext}"
     target = vp.parent / out_name
     try:
         if vp.parent.exists():

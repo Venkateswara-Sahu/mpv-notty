@@ -20,26 +20,6 @@ $headers = @{ "User-Agent" = "mpv-notty-updater" }
 $nottyRepo = "Venkateswara-Sahu/mpv-notty"
 $DesukaCommit = "46cc91932dbbd7e18f8ba2509f12d858802ebb22"
 
-function Apply-ModernXPatches([string]$MxPath, [string]$ManifestPath, [string]$Platform = "windows") {
-    $mxText = [System.IO.File]::ReadAllText($MxPath, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
-    $manifest = [System.IO.File]::ReadAllText($ManifestPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-    foreach ($p in $manifest) {
-        $plats = @($p.platforms)
-        if ($plats.Count -gt 0 -and -not ($plats -contains "all") -and -not ($plats -contains $Platform)) {
-            continue
-        }
-        $old = ([string]$p.old).Replace("`r`n", "`n")
-        $new = ([string]$p.new).Replace("`r`n", "`n")
-        $idx = $mxText.IndexOf($old, [System.StringComparison]::Ordinal)
-        if ($idx -ge 0) {
-            $mxText = $mxText.Substring(0, $idx) + $new + $mxText.Substring($idx + $old.Length)
-        } elseif ($mxText.IndexOf($new, [System.StringComparison]::Ordinal) -lt 0) {
-            Write-Host "  Warning: ModernX patch anchor not found ($($p.id))" -ForegroundColor Yellow
-        }
-    }
-    [System.IO.File]::WriteAllText($MxPath, $mxText, (New-Object System.Text.UTF8Encoding($false)))
-}
-
 function Compare-SemVer([string]$remote, [string]$local) {
     $r = if ($remote -match "v?(\d+)\.(\d+)\.(\d+)") { @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) } else { $null }
     $l = if ($local  -match "v?(\d+)\.(\d+)\.(\d+)") { @([int]$Matches[1], [int]$Matches[2], [int]$Matches[3]) } else { $null }
@@ -131,7 +111,7 @@ if (-not $MpvOnly) {
                 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
                 $backupDir = Join-Path $configDir "backup-$stamp"
                 New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
-                foreach ($relPath in @("VERSION", "input.conf", "mpv.conf", "scripts\qol.lua", "scripts\modernx.lua", "tools\sub_helper.py", "script-opts\modernx.conf")) {
+                foreach ($relPath in @("VERSION", "input.conf", "mpv.conf", "scripts\qol.lua", "scripts\modernx.lua", "scripts\modernx\main.lua", "scripts\modernx\menu_ext.lua", "scripts\modernx\picker.lua", "tools\sub_helper.py", "script-opts\modernx.conf")) {
                     $src = Join-Path $configDir $relPath
                     if (Test-Path $src) {
                         $dst = Join-Path $backupDir $relPath
@@ -143,16 +123,17 @@ if (-not $MpvOnly) {
 
                 # Fetch core managed files from the release tag (preserves mpv.conf, modernx.conf, qol_prefs.json, bookmarks)
                 $rawBase = "https://raw.githubusercontent.com/$nottyRepo/$remoteTag"
-                $manifestDst = Join-Path $PSScriptRoot "modernx_patches.json"
                 $managed = @(
                     @{ Url = "$rawBase/config/scripts/qol.lua";              Dst = (Join-Path $configDir "scripts\qol.lua") },
+                    @{ Url = "$rawBase/config/scripts/modernx/main.lua";     Dst = (Join-Path $configDir "scripts\modernx\main.lua") },
+                    @{ Url = "$rawBase/config/scripts/modernx/menu_ext.lua"; Dst = (Join-Path $configDir "scripts\modernx\menu_ext.lua") },
+                    @{ Url = "$rawBase/config/scripts/modernx/picker.lua";   Dst = (Join-Path $configDir "scripts\modernx\picker.lua") },
                     @{ Url = "$rawBase/config/tools/sub_helper.py";          Dst = (Join-Path $configDir "tools\sub_helper.py") },
                     @{ Url = "$rawBase/config/input.conf";                   Dst = (Join-Path $configDir "input.conf") },
                     @{ Url = "$rawBase/config/script-opts/autoload.conf";    Dst = (Join-Path $configDir "script-opts\autoload.conf") },
                     @{ Url = "$rawBase/config/script-opts/select.conf";      Dst = (Join-Path $configDir "script-opts\select.conf") },
                     @{ Url = "$rawBase/config/script-opts/thumbfast.conf";   Dst = (Join-Path $configDir "script-opts\thumbfast.conf") },
                     @{ Url = "$rawBase/config/VERSION";                      Dst = (Join-Path $configDir "VERSION") },
-                    @{ Url = "$rawBase/installer/modernx_patches.json";      Dst = $manifestDst },
                     @{ Url = "$rawBase/installer/update-mpv.ps1";            Dst = (Join-Path $PSScriptRoot "update-mpv.ps1") }
                 )
 
@@ -161,17 +142,11 @@ if (-not $MpvOnly) {
                     curl.exe -L --fail --silent --show-error -o $item.Dst $item.Url
                 }
 
-                # Refresh & re-patch ModernX so Windows updaters receive UI/menu upgrades too
-                try {
-                    $mxDst = Join-Path $configDir "scripts\modernx.lua"
-                    $desukaUrl = "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/$DesukaCommit/portable_config/scripts/modernx.lua"
-                    curl.exe -L --fail --silent --show-error -o $mxDst $desukaUrl
-                    Apply-ModernXPatches -MxPath $mxDst -ManifestPath $manifestDst -Platform "windows"
-                } catch {
-                    Write-Host "  Note: Kept existing modernx.lua (could not refresh upstream ModernX: $_)" -ForegroundColor Yellow
-                }
+                # Remove any legacy standalone modernx.lua so mpv loads scripts/modernx/main.lua cleanly
+                $legacyMx = Join-Path $configDir "scripts\modernx.lua"
+                if (Test-Path $legacyMx) { Remove-Item $legacyMx -Force }
 
-                Write-Host "  Updated mpv-notty scripts, ModernX UI & menus to $remoteTag!" -ForegroundColor Green
+                Write-Host "  Updated mpv-notty scripts, modular ModernX UI & menus to $remoteTag!" -ForegroundColor Green
                 Write-Host "  Preserved your personal mpv.conf, modernx.conf, preferences, and bookmarks." -ForegroundColor DarkGray
             }
         }

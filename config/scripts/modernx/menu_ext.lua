@@ -1,0 +1,910 @@
+-- =============================================================================
+-- menu_ext.lua — Studio Obsidian & Platinum Design System & Menu Extensions
+--   • Shared frosted obsidian glass primitives (ambient drop shadow, hairline
+--     border, specular top rim, left-edge accent bar, keycaps, capsule switches)
+--   • Stay-open toggles, radio options, and inline [-] value [+] steppers
+--   • Right-aligned keycaps & chevrons, refined breadcrumb headers
+--   • Smart anchored CC track popover (Online Search + Auto-Find + Load File)
+-- =============================================================================
+
+local mp = require("mp")
+local M = {}
+
+local host = nil
+
+function M.init(ctx)
+    host = ctx
+end
+
+-- =============================================================================
+-- Color & Glass Primitives (shared by main.lua, menu_ext.lua & picker.lua)
+-- =============================================================================
+function M.hex_to_rgb(hex)
+    local h = tostring(hex or ""):gsub("^#", "")
+    if #h ~= 6 then return 16, 16, 20 end
+    return tonumber(h:sub(1, 2), 16) or 16,
+           tonumber(h:sub(3, 4), 16) or 16,
+           tonumber(h:sub(5, 6), 16) or 20
+end
+
+function M.rgb_to_hex(r, g, b)
+    local function cl(v) return math.max(0, math.min(255, math.floor(v + 0.5))) end
+    return string.format("#%02X%02X%02X", cl(r), cl(g), cl(b))
+end
+
+function M.blend_hex(c1, c2, t)
+    local r1, g1, b1 = M.hex_to_rgb(c1)
+    local r2, g2, b2 = M.hex_to_rgb(c2)
+    return M.rgb_to_hex(r1 + (r2 - r1) * t, g1 + (g2 - g1) * t, b1 + (b2 - b1) * t)
+end
+
+function M.luminance(hex)
+    local r, g, b = M.hex_to_rgb(hex)
+    return 0.299 * r + 0.587 * g + 0.114 * b
+end
+
+function M.contrast_bgr(hex)
+    -- Return ASS BGR for crisp dark obsidian (#101014 -> 141010) on light/platinum accents,
+    -- or pure white (FFFFFF) on darker user-customized accents.
+    return M.luminance(hex) > 150 and "141010" or "FFFFFF"
+end
+
+function M.alpha_hex(op)
+    local a = math.max(0, math.min(255, math.floor((1 - math.max(0, math.min(1, op))) * 255 + 0.5)))
+    return string.format("%02X", a)
+end
+
+function M.palette()
+    local uo = host.user_opts
+    local bg_hex = host.sanitize_hex_color(uo.track_menu_bg_color, "#101014")
+    local bd_hex = host.sanitize_hex_color(uo.track_menu_border_color, "#2A2C36")
+    local fg_hex = host.sanitize_hex_color(uo.title_color, "#F5F6F8")
+    local acc_hex = host.sanitize_hex_color(uo.seekbarfg_color, "#ECEEF2")
+    local ok_hex = host.sanitize_hex_color(uo.toast_success_color, "#34D399")
+    local warn_hex = host.sanitize_hex_color(uo.toast_warn_color, "#F59E0B")
+    local err_hex = host.sanitize_hex_color(uo.toast_error_color, "#F87171")
+    local bg_op = tonumber(uo.track_menu_bg_opacity)
+    if bg_op == nil or bg_op < 0 or bg_op > 1 then bg_op = 0.96 end
+
+    return {
+        bg_hex = bg_hex, bg = host.osc_color_convert(bg_hex), bg_op = bg_op,
+        bd_hex = bd_hex, bd = host.osc_color_convert(bd_hex),
+        surf = host.osc_color_convert(M.blend_hex(bg_hex, fg_hex, 0.055)),
+        hov = host.osc_color_convert(M.blend_hex(bg_hex, fg_hex, 0.095)),
+        keycap = host.osc_color_convert(M.blend_hex(bg_hex, "#000000", 0.30)),
+        fg = host.osc_color_convert(fg_hex),
+        fg_dim = host.osc_color_convert(M.blend_hex(bg_hex, fg_hex, 0.62)),
+        fg_muted = host.osc_color_convert(M.blend_hex(bg_hex, fg_hex, 0.44)),
+        acc_hex = acc_hex, acc = host.osc_color_convert(acc_hex),
+        on_acc = M.contrast_bgr(acc_hex),
+        ok_hex = ok_hex, ok = host.osc_color_convert(ok_hex),
+        on_ok = M.contrast_bgr(ok_hex),
+        warn_hex = warn_hex, warn = host.osc_color_convert(warn_hex),
+        err = host.osc_color_convert(err_hex),
+    }
+end
+
+function M.hover_bg_bgr() return M.palette().hov end
+function M.surface_bgr() return M.palette().surf end
+
+-- =============================================================================
+-- ISO-639-2 (3-letter MKV/OpenSubtitles) -> ISO-639-1 (2-letter flag/name key)
+-- =============================================================================
+local LANG3_TO_2 = {
+    eng = "en", jpn = "ja", spa = "es", spl = "es-419", lat = "es-419",
+    fre = "fr", fra = "fr", ger = "de", deu = "de",
+    por = "pt", pob = "pt-BR", ita = "it", rus = "ru",
+    kor = "ko", chi = "zh", zho = "zh", zht = "zh", cmn = "zh", yue = "zh",
+    ara = "ar", hin = "hi", pol = "pl", dut = "nl", nld = "nl",
+    swe = "sv", dan = "da", nor = "no", nob = "nb", nno = "no",
+    fin = "fi", vie = "vi", tha = "th", ind = "id", tur = "tr",
+    cat = "ca", baq = "eu", eus = "eu", glg = "gl",
+    cze = "cs", ces = "cs", slo = "sk", slk = "sk",
+    hun = "hu", rum = "ro", ron = "ro", bul = "bg", ukr = "uk",
+    srp = "sr", hrv = "hr", slv = "sl", mac = "mk", mkd = "mk",
+    heb = "he", per = "fa", fas = "fa", may = "ms", msa = "ms",
+    tam = "ta", tel = "te", ben = "bn", gre = "el", ell = "el",
+    fil = "fil", tgl = "fil",
+}
+
+function M.normalize_lang(lang)
+    if type(lang) ~= "string" or lang == "" then return lang end
+    local s = lang:gsub("^%s+", ""):gsub("%s+$", ""):gsub("_", "-")
+    local low = s:lower()
+    if LANG3_TO_2[low] then return LANG3_TO_2[low] end
+    local base, reg = low:match("^([a-z]+)%-([a-z0-9]+)$")
+    if base then
+        local b2 = LANG3_TO_2[base] or base
+        if #reg == 2 then
+            return b2 .. "-" .. reg:upper()
+        end
+        return b2 .. "-" .. reg
+    end
+    return low
+end
+
+-- Unified 3.5px rounded scrollbar shared across track_menu, adv_menu & picker
+function M.draw_scrollbar(ass, right_x, top, bottom, visible, total, offset, fade, p)
+    if not total or total <= (visible or 0) or bottom <= top then return end
+    p = p or M.palette()
+    local sb_w = 3.5
+    local x1 = right_x
+    local x0 = x1 - sb_w
+    local track_h = bottom - top
+    local thumb_h = math.max(20, track_h * (visible / total))
+    local max_off = math.max(1, total - visible)
+    local frac = math.max(0, math.min(1, (offset or 0) / max_off))
+    local ty = top + (track_h - thumb_h) * frac
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.surf .. "&\\alpha&H" .. M.alpha_hex(0.75 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, top, x1, bottom, sb_w / 2)
+    ass:draw_stop()
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_muted .. "&\\alpha&H" .. M.alpha_hex(0.85 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, ty, x1, ty + thumb_h, sb_w / 2)
+    ass:draw_stop()
+end
+
+-- Elevated obsidian glass card: soft ambient drop shadow + border + surface + subtle top sheen
+function M.draw_glass_card(ass, x0, y0, x1, y1, rad, fade, p)
+    p = p or M.palette()
+    local r = math.max(6, rad or 10)
+    -- Soft ambient drop shadow
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur14\\bord0\\1c&H000000&\\alpha&H" .. M.alpha_hex(0.46 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0 - 2, y0 + 4, x1 + 2, y1 + 8, r + 2)
+    ass:draw_stop()
+
+    -- Crisp 1px hairline border
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.bd .. "&\\alpha&H" .. M.alpha_hex(0.85 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0 - 1, y0 - 1, x1 + 1, y1 + 1, r + 1)
+    ass:draw_stop()
+
+    -- Obsidian glass body
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.bg .. "&\\alpha&H" .. M.alpha_hex(p.bg_op * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, y0, x1, y1, r)
+    ass:draw_stop()
+
+    -- Whisper-subtle top specular highlight (gives glass depth)
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. M.alpha_hex(0.08 * fade) .. "&}")
+    ass:draw_start()
+    ass:rect_cw(x0 + r, y0 + 0.5, x1 - r, y0 + 1.5)
+    ass:draw_stop()
+end
+
+-- Signature mpv-notty row selection highlight (echoes ModernX left-bar toast language)
+function M.draw_row_highlight(ass, x0, y0, x1, y1, row_r, active_accent, fade, p)
+    p = p or M.palette()
+    local rx0, ry0, rx1, ry1 = x0 + 3, y0 + 1, x1 - 3, y1 - 1
+    local rr = math.max(0, math.min(row_r or 6, (ry1 - ry0) / 2 - 1))
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    if active_accent then
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.13 * fade) .. "&}")
+    else
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.hov .. "&\\alpha&H" .. M.alpha_hex(0.92 * fade) .. "&}")
+    end
+    ass:draw_start()
+    ass:round_rect_cw(rx0, ry0, rx1, ry1, rr)
+    ass:draw_stop()
+
+    -- Left vertical accent bar on active/hovered selection
+    local bar_h = math.max(10, (ry1 - ry0) * 0.56)
+    local by0 = (ry0 + ry1) / 2 - bar_h / 2
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex((active_accent and 0.96 or 0.72) * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(rx0 + 2, by0, rx0 + 4.8, by0 + bar_h, 1.4)
+    ass:draw_stop()
+end
+
+-- Sleek tactile mini capsule toggle switch (32x17px)
+function M.draw_switch(ass, right_x, cy, on, fade, warn, p)
+    p = p or M.palette()
+    local sw, sh = 32, 17
+    local x1 = right_x
+    local x0 = x1 - sw
+    local y0, y1 = cy - sh / 2, cy + sh / 2
+
+    local track_col = on and (warn and p.warn or p.ok) or p.surf
+    local track_op = (on and 0.92 or 0.95) * fade
+    local bd_col = on and track_col or p.bd
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. bd_col .. "&\\alpha&H" .. M.alpha_hex(0.75 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0 - 0.8, y0 - 0.8, x1 + 0.8, y1 + 0.8, (sh + 1.6) / 2)
+    ass:draw_stop()
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. track_col .. "&\\alpha&H" .. M.alpha_hex(track_op) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, y0, x1, y1, sh / 2)
+    ass:draw_stop()
+
+    local kr = 5.8
+    local kx = on and (x1 - sh / 2) or (x0 + sh / 2)
+    local kcol = on and (warn and M.contrast_bgr(p.warn_hex) or p.on_ok) or p.fg_muted
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. kcol .. "&\\alpha&H" .. M.alpha_hex(0.98 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(kx - kr, cy - kr, kx + kr, cy + kr, kr)
+    ass:draw_stop()
+    return sw
+end
+
+-- Human-friendly shortcut formatting ("SPACE" -> "Space", "Ctrl+Shift+s" -> "Ctrl+Shift+S")
+function M.format_key_label(k)
+    if not k or k == "" or k == "_" then return nil end
+    local s = tostring(k)
+    if s == "SPACE" then return "Space"
+    elseif s == "BS" then return "Backspace"
+    elseif s == "ESC" then return "Esc"
+    elseif s == "PGUP" then return "PgUp"
+    elseif s == "PGDWN" then return "PgDn"
+    elseif s == "TAB" then return "Tab" end
+    -- Capitalize trailing single key after '+' (e.g. Ctrl+Shift+s -> Ctrl+Shift+S)
+    s = s:gsub("%+(%a)$", function(c) return "+" .. c:upper() end)
+    return s
+end
+
+-- Recessed keycap pill (clearly distinguishes shortcuts from live status badges)
+function M.draw_keycap(ass, right_x, cy, key_txt, fade, p)
+    p = p or M.palette()
+    local fs = 11
+    local kw = math.max(22, math.floor(host.text_width(key_txt, fs) + 12))
+    local kh = 18
+    local x1 = right_x
+    local x0 = x1 - kw
+    local y0, y1 = cy - kh / 2, cy + kh / 2
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.bd .. "&\\alpha&H" .. M.alpha_hex(0.68 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0 - 0.8, y0 - 0.8, x1 + 0.8, y1 + 0.8, 5)
+    ass:draw_stop()
+
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.keycap .. "&\\alpha&H" .. M.alpha_hex(0.90 * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, y0, x1, y1, 4.5)
+    ass:draw_stop()
+
+    ass:new_event(); ass:pos((x0 + x1) / 2, cy); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_dim .. "&\\fs" .. fs .. "\\fn" .. host.user_opts.font
+        .. "\\alpha&H" .. M.alpha_hex(0.92 * fade) .. "&}")
+    ass:append(key_txt)
+    return kw
+end
+
+-- =============================================================================
+-- Silent In-Menu Action Runner (suppresses noisy duplicate echo toasts)
+-- =============================================================================
+local silent_timer = nil
+
+function M.run_silent_cmd(cmd)
+    if not cmd or cmd == "" then return end
+    mp.set_property_bool("user-data/modernx/silent-menu-click", true)
+    if silent_timer then silent_timer:kill() end
+    silent_timer = mp.add_timeout(0.18, function()
+        silent_timer = nil
+        mp.set_property_bool("user-data/modernx/silent-menu-click", false)
+    end)
+    local ok, err = pcall(mp.command, cmd)
+    if not ok then
+        host.show_toast(tostring(err or "failed"), "warn", "modernx-menu")
+    end
+end
+
+-- =============================================================================
+-- Inline Stepper Definitions (auto-collapses noisy +/- pairs in adv_menu)
+-- =============================================================================
+local STEPPER_DEFS = {
+    sub_scale = {
+        label = "Subtitle Size",
+        read = function()
+            local v = mp.get_property_number("sub-scale", 1.0) or 1.0
+            return string.format("%.1fx", v), math.abs(v - 1.0) >= 0.02
+        end,
+        step = function(dir, big)
+            mp.commandv("no-osd", "add", "sub-scale", tostring(dir * (big and 0.2 or 0.1)))
+        end,
+        reset = function() mp.set_property_number("sub-scale", 1.0) end,
+    },
+    sub_delay = {
+        label = "Subtitle Sync",
+        read = function()
+            local v = mp.get_property_number("sub-delay", 0) or 0
+            if math.abs(v) < 0.01 then return "0.0s", false end
+            return string.format("%+.1fs", v), true
+        end,
+        step = function(dir, big)
+            mp.commandv("no-osd", "add", "sub-delay", tostring(dir * (big and 1.0 or 0.1)))
+        end,
+        reset = function() M.run_silent_cmd("script-binding qol/sub-delay-reset") end,
+    },
+    brightness = {
+        label = "Brightness",
+        read = function()
+            local v = math.floor((mp.get_property_number("brightness", 0) or 0) + 0.5)
+            return v == 0 and "0" or string.format("%+d", v), v ~= 0
+        end,
+        step = function(dir, big)
+            local cur = mp.get_property_number("brightness", 0) or 0
+            mp.set_property_number("brightness", math.max(-100, math.min(100, cur + dir * (big and 10 or 5))))
+        end,
+        reset = function() mp.set_property_number("brightness", 0) end,
+    },
+    contrast = {
+        label = "Contrast",
+        read = function()
+            local v = math.floor((mp.get_property_number("contrast", 0) or 0) + 0.5)
+            return v == 0 and "0" or string.format("%+d", v), v ~= 0
+        end,
+        step = function(dir, big)
+            local cur = mp.get_property_number("contrast", 0) or 0
+            mp.set_property_number("contrast", math.max(-100, math.min(100, cur + dir * (big and 10 or 5))))
+        end,
+        reset = function() mp.set_property_number("contrast", 0) end,
+    },
+    saturation = {
+        label = "Saturation",
+        read = function()
+            local v = math.floor((mp.get_property_number("saturation", 0) or 0) + 0.5)
+            return v == 0 and "0" or string.format("%+d", v), v ~= 0
+        end,
+        step = function(dir, big)
+            local cur = mp.get_property_number("saturation", 0) or 0
+            mp.set_property_number("saturation", math.max(-100, math.min(100, cur + dir * (big and 10 or 5))))
+        end,
+        reset = function() mp.set_property_number("saturation", 0) end,
+    },
+    gamma = {
+        label = "Gamma",
+        read = function()
+            local v = math.floor((mp.get_property_number("gamma", 0) or 0) + 0.5)
+            return v == 0 and "0" or string.format("%+d", v), v ~= 0
+        end,
+        step = function(dir, big)
+            local cur = mp.get_property_number("gamma", 0) or 0
+            mp.set_property_number("gamma", math.max(-100, math.min(100, cur + dir * (big and 10 or 5))))
+        end,
+        reset = function() mp.set_property_number("gamma", 0) end,
+    },
+}
+
+local CMD_TO_STEPPER = {
+    ["add sub-scale 0.1"]                  = "sub_scale",
+    ["add sub-scale -0.1"]                 = "sub_scale",
+    ["add sub-delay -0.1"]                 = "sub_delay",
+    ["add sub-delay 0.1"]                  = "sub_delay",
+    ["add sub-delay -1.0"]                 = "sub_delay",
+    ["add sub-delay 1.0"]                  = "sub_delay",
+    ["script-binding qol/sub-delay-reset"] = "sub_delay",
+    ["script-binding qol/bright-up"]       = "brightness",
+    ["script-binding qol/bright-down"]     = "brightness",
+    ["script-binding qol/contrast-up"]     = "contrast",
+    ["script-binding qol/contrast-down"]   = "contrast",
+    ["script-binding qol/sat-up"]          = "saturation",
+    ["script-binding qol/sat-down"]        = "saturation",
+    ["script-binding qol/gamma-up"]        = "gamma",
+    ["script-binding qol/gamma-down"]      = "gamma",
+}
+
+local function norm_cmd(cmd)
+    return tostring(cmd or ""):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+end
+
+function M.stepper_state(stepper_id)
+    local def = STEPPER_DEFS[stepper_id]
+    if not def then return nil end
+    local txt, mod = def.read()
+    return { kind = "stepper", id = stepper_id, text = txt, accent = mod }
+end
+
+function M.transform_adv_raw(raw)
+    local out = {}
+    local seen_steppers = {}
+    for _, it in ipairs(raw) do
+        if it.cmd then
+            local sid = CMD_TO_STEPPER[norm_cmd(it.cmd)]
+            if sid and STEPPER_DEFS[sid] then
+                if not seen_steppers[sid] then
+                    seen_steppers[sid] = true
+                    out[#out + 1] = {
+                        label = STEPPER_DEFS[sid].label,
+                        stepper_id = sid,
+                        state = M.stepper_state(sid),
+                    }
+                end
+            else
+                out[#out + 1] = it
+            end
+        else
+            out[#out + 1] = it
+        end
+    end
+    return out
+end
+
+function M.stepper_width(fontsize)
+    local badge_fs = math.max(11, math.floor(fontsize * 0.78 + 0.5))
+    return 24 + 54 + 24 + 14 + math.max(0, host.text_width("+10.0s", badge_fs) - 46)
+end
+
+function M.stepper_zones(r, pad_x, row_h, fontsize)
+    local bh = math.max(18, math.floor(row_h * 0.72))
+    local bw = math.max(22, bh + 2)
+    local vw = math.max(50, math.floor(host.text_width("+10.0s", math.max(11, math.floor(fontsize * 0.78 + 0.5))) + 12))
+    local gap = 4
+    local right_edge = r.x1 - pad_x + 4
+    local px1 = right_edge
+    local px0 = px1 - bw
+    local vx1 = px0 - gap
+    local vx0 = vx1 - vw
+    local mx1 = vx0 - gap
+    local mx0 = mx1 - bw
+    return {
+        minus = { x0 = mx0, x1 = mx1 },
+        val   = { x0 = vx0, x1 = vx1 },
+        plus  = { x0 = px0, x1 = px1 },
+        bh = bh,
+        left_edge = mx0,
+    }
+end
+
+function M.render_stepper_row(ass, item, r, g, dy, fade, mx, my, fa)
+    local p = M.palette()
+    local st = item.state
+    local ty = (r.y0 + r.y1) / 2 + dy
+    local z = M.stepper_zones(r, g.pad_x, g.row_h, g.fontsize)
+    local badge_fs = math.max(11, math.floor(g.fontsize * 0.76 + 0.5))
+    local by0, by1 = ty - z.bh / 2, ty + z.bh / 2
+    local in_row_y = my >= r.y0 and my <= r.y1
+
+    local function draw_btn(box, glyph)
+        local hov = in_row_y and mx >= box.x0 and mx <= box.x1
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (hov and p.acc or p.bd) .. "&\\alpha&H" .. M.alpha_hex(0.70 * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(box.x0 - 0.6, by0 - 0.6, box.x1 + 0.6, by1 + 0.6, 5.5)
+        ass:draw_stop()
+
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (hov and p.acc or p.keycap) .. "&\\alpha&H"
+            .. M.alpha_hex((hov and 0.96 or 0.90) * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(box.x0, by0, box.x1, by1, 5)
+        ass:draw_stop()
+
+        ass:new_event(); ass:pos((box.x0 + box.x1) / 2, ty); ass:an(5)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (hov and p.on_acc or p.fg) .. "&\\fs" .. g.fontsize
+            .. "\\fn" .. host.user_opts.font .. "\\b1\\alpha&H" .. fa .. "&}")
+        ass:append(glyph)
+    end
+
+    draw_btn(z.minus, "−")
+    draw_btn(z.plus, "+")
+
+    local vhov = in_row_y and mx >= z.val.x0 and mx <= z.val.x1
+    local active_v = st.accent == true
+    local show_reset = vhov and active_v
+
+    if show_reset then
+        -- High-contrast solid platinum pill with dark obsidian "Reset" text
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.96 * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(z.val.x0, by0, z.val.x1, by1, 5)
+        ass:draw_stop()
+    elseif active_v then
+        -- Frosted platinum tint + crisp hairline border over obsidian mask
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.38 * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(z.val.x0 - 0.8, by0 - 0.8, z.val.x1 + 0.8, by1 + 0.8, 5.6)
+        ass:draw_stop()
+
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.bg .. "&\\alpha&H" .. M.alpha_hex(0.96 * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(z.val.x0, by0, z.val.x1, by1, 5)
+        ass:draw_stop()
+
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.16 * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(z.val.x0, by0, z.val.x1, by1, 5)
+        ass:draw_stop()
+    else
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (vhov and p.hov or p.surf) .. "&\\alpha&H" .. M.alpha_hex((vhov and 0.95 or 0.72) * fade) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(z.val.x0, by0, z.val.x1, by1, 5)
+        ass:draw_stop()
+    end
+
+    local v_col = show_reset and p.on_acc or (active_v and p.fg or (vhov and p.fg or p.fg_dim))
+    ass:new_event(); ass:pos((z.val.x0 + z.val.x1) / 2, ty); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. v_col .. "&\\fs" .. badge_fs
+        .. "\\fn" .. host.user_opts.font .. ((active_v or show_reset) and "\\b1" or "\\b0") .. "\\alpha&H" .. fa .. "&}")
+    ass:append(show_reset and "Reset" or st.text)
+
+    local tx = g.x0 + g.pad_x
+    local avail = math.max(24, (z.left_edge - 10) - tx)
+    ass:new_event(); ass:pos(tx, ty); ass:an(4)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg .. "&\\fs" .. g.fontsize .. "\\fn" .. host.user_opts.font .. "\\alpha&H" .. fa .. "&}")
+    ass:append(host.fit_text(item.label, avail, g.fontsize))
+end
+
+function M.stepper_click(item, r, g, mx, shift)
+    local def = item and item.stepper_id and STEPPER_DEFS[item.stepper_id]
+    if not def then return false end
+    local z = M.stepper_zones(r, g.pad_x, g.row_h, g.fontsize)
+    if mx >= z.minus.x0 and mx <= z.minus.x1 then def.step(-1, shift)
+    elseif mx >= z.plus.x0 and mx <= z.plus.x1 then def.step(1, shift)
+    elseif mx >= z.val.x0 and mx <= z.val.x1 then def.reset()
+    else def.step(1, shift) end
+    return true
+end
+
+function M.stepper_nudge(item, dir, big)
+    local def = item and item.stepper_id and STEPPER_DEFS[item.stepper_id]
+    if not def then return false end
+    def.step(dir, big)
+    return true
+end
+
+-- =============================================================================
+-- Stay-Open Classification & Live State Refresh for adv_menu
+-- =============================================================================
+local KEEP_OPEN_CMDS = {
+    ["script-binding qol/sub-delay-reset"] = true,
+    ["script-binding qol/pic-reset"]       = true,
+    ["script-binding qol/clip-set-a"]      = true,
+    ["script-binding qol/clip-set-b"]      = true,
+    ["script-binding qol/clip-clear-ab"]   = true,
+    ["ab-loop"]                            = true,
+}
+
+function M.should_keep_open(item)
+    if not item then return false end
+    if item.stepper_id then return true end
+    local st = item.state
+    if st and (st.kind == "toggle" or st.kind == "radio" or st.kind == "stepper") then return true end
+    if item.cmd and KEEP_OPEN_CMDS[norm_cmd(item.cmd)] then return true end
+    return false
+end
+
+function M.refresh_adv_states(m)
+    if not m or not m.items then return end
+    for _, item in ipairs(m.items) do
+        if item.stepper_id then
+            item.state = M.stepper_state(item.stepper_id)
+        elseif item.cmd then
+            item.state = host.adv_menu_item_state(item.cmd)
+        elseif item.group then
+            item.state = host.adv_menu_group_state(item.group.name)
+            item.label = item.group.name
+        end
+    end
+end
+
+-- =============================================================================
+-- Smart Anchored CC Track Popover Extensions
+-- =============================================================================
+function M.append_sub_track_actions(items)
+    local is_windows = package.config:sub(1, 1) == "\\"
+    local load_cmd = is_windows and "script-message-to dialog open add-sub" or "script-binding qol/load-sub"
+    local auto_on = mp.get_property_bool("user-data/qol/auto-find-subs", false)
+
+    items[#items + 1] = { sep = true }
+    items[#items + 1] = {
+        action = true,
+        cmd = "script-binding qol/sub-search",
+        full = "Search Subtitles Online...",
+        accent_label = true,
+    }
+    items[#items + 1] = {
+        action = true,
+        keep_open = true,
+        cmd = "script-binding qol/toggle-auto-sub",
+        full = "Auto-Find Missing Subs",
+        toggle_prop = "user-data/qol/auto-find-subs",
+        toggle_on = auto_on,
+    }
+    items[#items + 1] = {
+        action = true,
+        cmd = load_cmd,
+        full = "Load Subtitle File...",
+    }
+end
+
+function M.refresh_track_action_states(m)
+    if not m or not m.items then return end
+    for _, it in ipairs(m.items) do
+        if it.toggle_prop then
+            it.toggle_on = mp.get_property_bool(it.toggle_prop, false)
+        end
+    end
+end
+
+function M.track_action_width(item, fontsize)
+    if item.sep then return 0 end
+    local w = host.text_width(item.full or "", fontsize)
+    if item.toggle_prop then w = w + 18 + 36 end
+    return w
+end
+
+function M.render_track_action(ass, item, r, g, dy, fade, fa)
+    local p = M.palette()
+    local ty = (r.y0 + r.y1) / 2 + dy
+    if item.sep then
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. M.alpha_hex(0.10 * fade) .. "&}")
+        ass:draw_start()
+        ass:rect_cw(r.x0 + 10, ty, r.x1 - 10, ty + 1)
+        ass:draw_stop()
+        return
+    end
+    local tx = g.x0 + g.pad_x
+    local avail = r.x1 - tx - 4
+    if item.toggle_prop then
+        local sw = M.draw_switch(ass, r.x1 - g.pad_x + 4, ty, item.toggle_on == true, fade, false, p)
+        avail = math.max(20, (r.x1 - g.pad_x + 4 - sw - 10) - tx)
+    end
+    local lcol = item.accent_label and p.acc or p.fg
+    ass:new_event(); ass:pos(tx, ty); ass:an(4)
+    ass:append("{\\blur0\\bord0\\1c&H" .. lcol .. "&\\fs" .. g.fontsize
+        .. "\\fn" .. host.user_opts.font .. (item.accent_label and "\\b1" or "\\b0") .. "\\alpha&H" .. fa .. "&}")
+    ass:append(host.fit_text(item.full or "", avail, g.fontsize))
+end
+
+-- =============================================================================
+-- Native Cinema Idle Canvas (drawn cleanly inside ModernX's render_idle_logo)
+-- =============================================================================
+function M.render_idle_canvas(ass)
+    local pw = host.osc_param.playresx or 1280
+    local ph = host.osc_param.playresy or 720
+    if pw <= 0 or ph <= 0 then return end
+    local p = M.palette()
+    local cx = pw / 2
+    local cy = ph * 0.43
+    local ey = cy - 30
+    local r = 30
+
+    -- Soft cool-silver studio ambient halo behind the obsidian aperture emblem
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur34\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.18) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(cx - r - 10, ey - r - 10, cx + r + 10, ey + r + 10, r + 10)
+    ass:draw_stop()
+
+    -- Minimal cinema aperture emblem (rounded obsidian badge + luminous platinum play triangle)
+    M.draw_glass_card(ass, cx - r, ey - r, cx + r, ey + r, 16, 1.0, p)
+
+    -- Crisp vector play triangle inside emblem (scale-safe assdraw primitives)
+    local tx, ty = cx + 2, ey
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H00&}")
+    ass:draw_start()
+    ass:move_to(tx - 9, ty - 11)
+    ass:line_to(tx + 12, ty)
+    ass:line_to(tx - 9, ty + 11)
+    ass:draw_stop()
+
+    -- Wordmark
+    ass:new_event(); ass:pos(cx, cy + 24); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg .. "&\\fs27\\fn" .. host.user_opts.font .. "\\b1\\fsp1.6\\alpha&H06&}")
+    ass:append("mpv-notty")
+
+    -- Quiet cinema subtitle
+    ass:new_event(); ass:pos(cx, cy + 50); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_dim .. "&\\fs12\\fn" .. host.user_opts.font .. "\\alpha&H30&}")
+    ass:append("Drop media, folders, or stream URLs anywhere to play")
+
+    -- Quiet recessed keycap shortcut bar
+    local hints = {
+        { key = "Ctrl+O", label = "Open" },
+        { key = "Ctrl+V", label = "URL" },
+        { key = "h",      label = "Recent" },
+        { key = "Ctrl+K", label = "Palette" },
+    }
+    local fs_k, fs_l = 11, 12
+    local gap_kl = 6
+    local sep_w = 22
+    local total_w = 0
+    local widths = {}
+    for i, h in ipairs(hints) do
+        local kw = math.max(22, math.floor(host.text_width(h.key, fs_k) + 12))
+        local lw = math.floor(host.text_width(h.label, fs_l))
+        widths[i] = { kw = kw, lw = lw }
+        total_w = total_w + kw + gap_kl + lw
+        if i < #hints then total_w = total_w + sep_w end
+    end
+
+    local ky = cy + 82
+    local cur_x = cx - total_w / 2
+    for i, h in ipairs(hints) do
+        local m = widths[i]
+        M.draw_keycap(ass, cur_x + m.kw, ky, h.key, 0.88, p)
+        cur_x = cur_x + m.kw + gap_kl
+        ass:new_event(); ass:pos(cur_x, ky); ass:an(4)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_muted .. "&\\fs" .. fs_l .. "\\fn" .. host.user_opts.font .. "\\alpha&H18&}")
+        ass:append(h.label)
+        cur_x = cur_x + m.lw
+        if i < #hints then
+            ass:new_event(); ass:pos(cur_x + sep_w / 2, ky); ass:an(5)
+            ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_muted .. "&\\fs12\\fn" .. host.user_opts.font .. "\\alpha&H50&}")
+            ass:append("·")
+            cur_x = cur_x + sep_w
+        end
+    end
+end
+
+-- =============================================================================
+-- Sleek Frosted Glass Volume HUD (replaces harsh black-outlined volume bar)
+-- =============================================================================
+function M.render_volume_hud(ass, cur_vol, vol_max, muted, icon_glyph, iconfont)
+    local p = M.palette()
+    local is_vert = (host.user_opts.volume_bar_orientation == "vertical")
+    local pw = host.osc_param.playresx or 1280
+    local ph = host.osc_param.playresy or 720
+    local frac = math.max(0, math.min(1, (cur_vol or 0) / math.max(1, vol_max or 100)))
+    local txt = muted and "Muted" or (tostring(math.floor((cur_vol or 0) + 0.5)) .. "%")
+
+    if is_vert then
+        local cw, ch = 56, 224
+        local margin = 22
+        local x0 = (host.user_opts.volume_bar_position == "left") and margin or (pw - cw - margin)
+        local y0 = (ph - ch) / 2
+        local cx = x0 + cw / 2
+
+        M.draw_glass_card(ass, x0, y0, x0 + cw, y0 + ch, 15, 1.0, p)
+
+        -- Top percentage text (clean borderless)
+        ass:new_event(); ass:pos(cx, y0 + 20); ass:an(5)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (muted and p.warn or p.fg) .. "&\\fs13\\fn" .. host.user_opts.font .. "\\b1}")
+        ass:append(txt)
+
+        -- Track
+        local tw = 6
+        local tx0, tx1 = cx - tw / 2, cx + tw / 2
+        local ty0, ty1 = y0 + 38, y0 + ch - 40
+        local th = ty1 - ty0
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.surf .. "&\\alpha&H20&}")
+        ass:draw_start()
+        ass:round_rect_cw(tx0, ty0, tx1, ty1, tw / 2)
+        ass:draw_stop()
+
+        -- Fill
+        local fh = th * frac
+        if fh > 1 and not muted then
+            ass:new_event(); ass:pos(0, 0); ass:an(7)
+            ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&}")
+            ass:draw_start()
+            ass:round_rect_cw(tx0, ty1 - math.max(tw, fh), tx1, ty1, tw / 2)
+            ass:draw_stop()
+        end
+
+        -- Bottom icon
+        ass:new_event(); ass:pos(cx, y0 + ch - 21); ass:an(5)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (muted and p.warn or p.fg_dim) .. "&\\fs20\\fn" .. iconfont .. "}")
+        ass:append(icon_glyph)
+    else
+        local cw, ch = 260, 44
+        local x0 = (pw - cw) / 2
+        local y0 = (host.user_opts.volume_bar_position == "top") and 28 or (ph - ch - 110)
+        local cy = y0 + ch / 2
+
+        M.draw_glass_card(ass, x0, y0, x0 + cw, y0 + ch, 14, 1.0, p)
+
+        ass:new_event(); ass:pos(x0 + 22, cy); ass:an(5)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (muted and p.warn or p.fg_dim) .. "&\\fs20\\fn" .. iconfont .. "}")
+        ass:append(icon_glyph)
+
+        local tx0, tx1 = x0 + 42, x0 + cw - 54
+        local th = 6
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.surf .. "&\\alpha&H20&}")
+        ass:draw_start()
+        ass:round_rect_cw(tx0, cy - th / 2, tx1, cy + th / 2, th / 2)
+        ass:draw_stop()
+
+        local fw = (tx1 - tx0) * frac
+        if fw > 1 and not muted then
+            ass:new_event(); ass:pos(0, 0); ass:an(7)
+            ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&}")
+            ass:draw_start()
+            ass:round_rect_cw(tx0, cy - th / 2, tx0 + math.max(th, fw), cy + th / 2, th / 2)
+            ass:draw_stop()
+        end
+
+        ass:new_event(); ass:pos(x0 + cw - 14, cy); ass:an(6)
+        ass:append("{\\blur0\\bord0\\1c&H" .. (muted and p.warn or p.fg) .. "&\\fs13\\fn" .. host.user_opts.font .. "\\b1}")
+        ass:append(txt)
+    end
+end
+
+-- =============================================================================
+-- Sleek Frosted Glass Seek HUD (replaces legacy raw seek tube, clear of subs)
+-- =============================================================================
+function M.render_seek_hud(ass, pct, delta, icon_glyph, iconfont, cur_time)
+    local p = M.palette()
+    local pw = host.osc_param.playresx or 1280
+    local ph = host.osc_param.playresy or 720
+    local frac = math.max(0, math.min(1, pct or 0))
+    local cw, ch = 344, 44
+    local x0 = (pw - cw) / 2
+    local pos_opt = host.user_opts.seek_bar_position or "bottom"
+    local y0
+    if pos_opt == "top" then
+        y0 = 28
+    elseif pos_opt == "center" then
+        y0 = (ph - ch) / 2
+    else
+        -- Positioned cleanly above 1-2 line subtitles (matching horizontal Volume HUD)
+        y0 = ph - ch - 108
+    end
+    local cy = y0 + ch / 2
+
+    M.draw_glass_card(ass, x0, y0, x0 + cw, y0 + ch, 14, 1.0, p)
+
+    -- Left seek icon & delta badge
+    local has_delta = delta ~= nil and math.abs(delta) > 0
+    local delta_txt = has_delta and ((delta > 0 and "+" or "-") .. tostring(math.floor(math.abs(delta) + 0.5)) .. "s") or ""
+    if has_delta then
+        ass:new_event(); ass:pos(x0 + 22, cy); ass:an(5)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\fs18\\fn" .. iconfont .. "}")
+        ass:append(icon_glyph or "")
+
+        ass:new_event(); ass:pos(x0 + 36, cy); ass:an(4)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.fg .. "&\\fs13\\fn" .. host.user_opts.font .. "\\b1}")
+        ass:append(delta_txt)
+    end
+
+    -- Format current timestamp on right
+    local t = math.max(0, tonumber(cur_time) or 0)
+    local h = math.floor(t / 3600)
+    local m = math.floor((t % 3600) / 60)
+    local s = math.floor(t % 60)
+    local time_txt = h > 0 and string.format("%d:%02d:%02d", h, m, s) or string.format("%02d:%02d", m, s)
+    local time_w = math.floor(host.text_width(time_txt, 12))
+
+    ass:new_event(); ass:pos(x0 + cw - 14, cy); ass:an(6)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg_dim .. "&\\fs12\\fn" .. host.user_opts.font .. "}")
+    ass:append(time_txt)
+
+    -- Center progress bar track + platinum fill
+    local tx0 = has_delta and (x0 + 78) or (x0 + 16)
+    local tx1 = x0 + cw - 24 - time_w
+    local th = 6
+    if tx1 > tx0 + 20 then
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.surf .. "&\\alpha&H20&}")
+        ass:draw_start()
+        ass:round_rect_cw(tx0, cy - th / 2, tx1, cy + th / 2, th / 2)
+        ass:draw_stop()
+
+        local fw = (tx1 - tx0) * frac
+        if fw > 1 then
+            ass:new_event(); ass:pos(0, 0); ass:an(7)
+            ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&}")
+            ass:draw_start()
+            ass:round_rect_cw(tx0, cy - th / 2, tx0 + math.max(th, fw), cy + th / 2, th / 2)
+            ass:draw_stop()
+        end
+    end
+end
+
+return M

@@ -5,18 +5,15 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
-  schedule:
-    # Weekly drift check against pinned/upstream ModernX anchors
-    - cron: "0 6 * * 1"
   workflow_dispatch:
 
 jobs:
   validate-linux:
-    name: Linux Scripts, Lua & ModernX Patches
+    name: Linux Scripts, Lua & Modular ModernX
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Install LuaJIT
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends luajit
@@ -27,16 +24,12 @@ jobs:
           bash -n installer/uninstall.sh
           bash -n launcher/mpv-notty
 
-      - name: Python syntax & sub_helper unit tests
+      - name: Python syntax, parity & sub_helper unit tests
         run: |
-          python3 -m py_compile config/tools/sub_helper.py installer/patch_modernx.py
+          python3 -m py_compile config/tools/sub_helper.py
           python3 - <<'PY'
-          import json, re, sys
+          import re, sys
           from pathlib import Path
-
-          # Verify manifest is valid JSON and non-empty
-          manifest = json.loads(Path("installer/modernx_patches.json").read_text(encoding="utf-8"))
-          assert isinstance(manifest, list) and len(manifest) >= 15
 
           # Verify pinned upstream SHAs match across install.sh, install.ps1, and update-mpv.ps1
           sh = Path("installer/install.sh").read_text(encoding="utf-8")
@@ -66,6 +59,9 @@ jobs:
               ("Breaking.Bad.S01E01.720p.BluRay.x264.mkv", "Breaking Bad", None, 1, 1),
               ("Watch Inception Online Free Full Movie HD.mp4", "Inception", None, None, None),
               ("www.SiteName.to - Parasite 2019 Full Movie Online.mp4", "Parasite", "2019", None, None),
+              ("Blade.Runner.2049.2017.1080p.BluRay.x265.mkv", "Blade Runner 2049", "2017", None, None),
+              ("1917.2019.1080p.BluRay.mkv", "1917", "2019", None, None),
+              ("2001.A.Space.Odyssey.1968.2160p.REMUX.mkv", "2001 A Space Odyssey", "1968", None, None),
           ]
           for fn, exp_t, exp_y, exp_s, exp_e in cases:
               t, y, s, e, _ = sub_helper.parse_media_name(fn)
@@ -74,30 +70,25 @@ jobs:
           assert sub_helper.resolve_langs("spanish,hindi") == ["spa", "hin"]
           assert sub_helper.resolve_langs("japanese") == ["jpn"]
           assert sub_helper.resolve_langs("pt-br") == ["pob"]
+          for k, exp in {"eng": "en", "spa": "es", "jpn": "ja", "ger": "de", "fre": "fr", "chi": "zh", "dut": "nl", "pob": "pt-BR"}.items():
+              assert sub_helper.LANG3_TO_ISO1.get(k) == exp, f"LANG3_TO_ISO1[{k}]"
           print("All Python & version parity tests passed!")
           PY
 
-      - name: LuaJIT bytecode check on qol.lua
-        run: luajit -bl config/scripts/qol.lua >/dev/null
-
-      - name: Verify ModernX patcher (strict) & LuaJIT bytecode on pinned upstream
+      - name: LuaJIT bytecode check on all Lua modules
         run: |
-          DESUKA_COMMIT=$(grep -E '^DESUKA_COMMIT=' installer/install.sh | cut -d'"' -f2)
-          curl -fsSL -o /tmp/modernx_orig.lua \
-            "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/${DESUKA_COMMIT}/portable_config/scripts/modernx.lua"
-          for plat in linux windows; do
-            cp /tmp/modernx_orig.lua /tmp/modernx_${plat}.lua
-            python3 installer/patch_modernx.py --strict --platform "$plat" /tmp/modernx_${plat}.lua
-            luajit -bl /tmp/modernx_${plat}.lua >/dev/null
-          done
-          echo "Both linux and windows ModernX patches applied cleanly and compiled under LuaJIT!"
+          luajit -bl config/scripts/qol.lua >/dev/null
+          luajit -bl config/scripts/modernx/main.lua >/dev/null
+          luajit -bl config/scripts/modernx/menu_ext.lua >/dev/null
+          luajit -bl config/scripts/modernx/picker.lua >/dev/null
+          echo "All Lua modules compiled cleanly under LuaJIT!"
 
   validate-windows:
-    name: Windows PowerShell Syntax & Patcher Parity
+    name: Windows PowerShell Syntax Check
     runs-on: windows-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: PowerShell syntax check
         shell: pwsh
@@ -112,28 +103,3 @@ jobs:
             }
             Write-Host "OK: $f"
           }
-
-      - name: Test PowerShell Apply-ModernXPatches against pinned upstream
-        shell: pwsh
-        run: |
-          $ps1 = Get-Content installer/install.ps1 -Raw
-          $commit = ([regex]::Match($ps1, '\$DesukaCommit\s*=\s*"([0-9a-f]{40})"')).Groups[1].Value
-          $mx = Join-Path $env:TEMP "modernx_win_test.lua"
-          curl.exe -fsSL -o $mx "https://raw.githubusercontent.com/AlwaysBorderRadius/mpv-desuka/$commit/portable_config/scripts/modernx.lua"
-          $mxText = [System.IO.File]::ReadAllText($mx, [System.Text.Encoding]::UTF8).Replace("`r`n", "`n")
-          $manifest = [System.IO.File]::ReadAllText("installer/modernx_patches.json", [System.Text.Encoding]::UTF8) | ConvertFrom-Json
-          $missed = @()
-          foreach ($p in $manifest) {
-            $old = ([string]$p.old).Replace("`r`n", "`n")
-            $new = ([string]$p.new).Replace("`r`n", "`n")
-            $idx = $mxText.IndexOf($old, [System.StringComparison]::Ordinal)
-            if ($idx -ge 0) {
-              $mxText = $mxText.Substring(0, $idx) + $new + $mxText.Substring($idx + $old.Length)
-            } else {
-              $missed += $p.id
-            }
-          }
-          if ($missed.Count -gt 0) {
-            throw "Missed PowerShell patches: $($missed -join ', ')"
-          }
-          Write-Host "All $($manifest.Count) patches applied cleanly in PowerShell!"
