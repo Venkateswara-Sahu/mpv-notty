@@ -148,9 +148,9 @@ target-colorspace-hint=yes
 
 ## 5. Switching Accent Themes
 
-**Studio Obsidian & Platinum** is active by default (deep obsidian `#101014` glass with luminous `#ECEEF2` platinum accents, plus semantic emerald/amber/crimson reserved strictly for meaning).
+A clean neutral dark theme (`platinum`) is active by default.
 - **Linux (at install time):** Pass `--theme platinum|amber|cyan|crimson` to `./installer/install.sh` (or pick interactively).
-- **Switch anytime (Linux & Windows):** Copy the 8 color lines for **Studio Amber**, **Slate Cyan**, or **Cinema Crimson** (or configure dynamic **Matugen / Pywal** syncing) from [themes/README.md](../themes/README.md) into:
+- **Switch anytime (Linux & Windows):** Copy the 8 color lines for **Amber**, **Cyan**, or **Crimson** (or set up **Matugen / Pywal** wallpaper syncing) from [themes/README.md](../themes/README.md) into:
   - **Linux:** `~/.config/mpv/script-opts/modernx.conf`
   - **Windows:** `%APPDATA%\mpv\script-opts\modernx.conf` *(or `portable_config\script-opts\modernx.conf`)*
 

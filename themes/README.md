@@ -1,17 +1,17 @@
 # Accent Themes for mpv-notty
 
-**Studio Obsidian & Platinum** is active by default in `config/script-opts/modernx.conf`. All glass cards, badges, switches, and hover pills inherit your `modernx.conf` colors dynamically (with automatic light/dark text contrast calculation).
+A clean neutral dark theme (`platinum`) is active by default in `config/script-opts/modernx.conf`. All menus, popovers, switches, and modals inherit your `modernx.conf` colors automatically (with light/dark text contrast handled for you).
 
-- **Linux (at install time):** Pick a theme interactively in `./installer/install.sh`, or pass `--theme platinum|amber|cyan|crimson` directly (for example: `./installer/install.sh --yes --theme cyan`).
-- **Switch anytime (Linux & Windows):** Replace the `# Studio Obsidian & Platinum Palette` lines in your installed `modernx.conf` with any of the palettes below:
+- **Linux (at install time):** Pick a theme interactively in `./installer/install.sh`, or pass `--theme platinum|amber|cyan|crimson` (e.g., `./installer/install.sh --yes --theme cyan`).
+- **Switch anytime (Linux & Windows):** Replace the accent color lines in your installed `modernx.conf` with any preset below:
   - **Linux:** `~/.config/mpv/script-opts/modernx.conf` *(or `${XDG_CONFIG_HOME}/mpv/script-opts/modernx.conf`)*
   - **Windows (Standard / DefaultPlayer):** `%APPDATA%\mpv\script-opts\modernx.conf`
   - **Windows (Portable):** `<portable-folder>\portable_config\script-opts\modernx.conf`
 
 ---
 
-## 1. Studio Obsidian & Platinum *(Default — `--theme platinum`)*
-Deep studio obsidian glass with neutral luminous platinum accents that never clash with film color grading.
+## 1. Platinum *(Default — `--theme platinum`)*
+Neutral light-grey accent on dark panels so the UI never clashes with video colors.
 ```ini
 seekbarfg_color=#ECEEF2
 seekbar_cache_color=#585C6B
@@ -23,8 +23,8 @@ window_controls_minmax_hover=#FFFFFF
 toast_info_color=#ECEEF2
 ```
 
-## 2. Studio Amber *(`--theme amber`)*
-Warm golden-amber accent for dark-room movie watching.
+## 2. Amber *(`--theme amber`)*
+Warm amber accent for dark-room viewing.
 ```ini
 seekbarfg_color=#F0A538
 seekbar_cache_color=#9E6D25
@@ -36,8 +36,8 @@ window_controls_minmax_hover=#F5BE62
 toast_info_color=#F0A538
 ```
 
-## 3. Slate Cyan *(`--theme cyan`)*
-Cool minimalist teal-cyan on deep obsidian.
+## 3. Cyan *(`--theme cyan`)*
+Cool cyan accent on dark panels.
 ```ini
 seekbarfg_color=#38BDF8
 seekbar_cache_color=#1D6B8E
@@ -49,8 +49,8 @@ window_controls_minmax_hover=#7DD3FC
 toast_info_color=#38BDF8
 ```
 
-## 4. Cinema Crimson *(`--theme crimson`)*
-Warm cinema vermilion accent on deep obsidian surfaces.
+## 4. Crimson *(`--theme crimson`)*
+Warm red accent on dark panels.
 ```ini
 seekbarfg_color=#E05252
 seekbar_cache_color=#8E3A3A
@@ -66,7 +66,7 @@ toast_info_color=#E05252
 
 ## 5. Dynamic Wallpaper Themes on Linux (Matugen / Pywal)
 
-On Linux desktops (Hyprland, KDE Plasma, Sway, Niri, CachyOS, etc.), you can sync **mpv-notty** automatically with your wallpaper using **Matugen** (Material You) or **Pywal** — and `./installer/install.sh --update` preserves your custom `mpv.conf`, `modernx.conf`, and `colors-*.conf` automatically.
+On Linux desktops (Hyprland, KDE Plasma, Sway, Niri, CachyOS, etc.), you can sync **mpv-notty** with your wallpaper using **Matugen** (Material You) or **Pywal** — and `./installer/install.sh --update` preserves your `mpv.conf`, `modernx.conf`, and `colors-*.conf` automatically.
 
 ### Quick Matugen Setup
 
@@ -88,7 +88,7 @@ On Linux desktops (Hyprland, KDE Plasma, Sway, Niri, CachyOS, etc.), you can syn
    ```ini
    background-color="{{colors.surface_dim.default.hex}}"
    ```
-4. In `modernx.conf` (replace the palette lines with Material You tokens):
+4. In `modernx.conf`:
    ```ini
    osc_color={{colors.surface_dim.default.hex}}
    title_color={{colors.on_surface.default.hex}}
@@ -106,5 +106,3 @@ On Linux desktops (Hyprland, KDE Plasma, Sway, Niri, CachyOS, etc.), you can syn
    toast_bg_border_color={{colors.outline_variant.default.hex}}
    toast_text_color={{colors.on_surface.default.hex}}
    ```
-
-Now every wallpaper change updates the mpv canvas, ModernX OSC, menus, glass pickers, HUDs, and toast cards automatically!
