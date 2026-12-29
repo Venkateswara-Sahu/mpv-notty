@@ -3437,7 +3437,9 @@ function show_message(text, duration, meta) -- >>> EDIT Desuka <<<
 
     -- cut the text short, otherwise the following functions
     -- may slow down massively on huge input
-    text = string.sub(text, 0, 4000)
+    text = (notty_menu_ext and notty_menu_ext.utf8_truncate_bytes)
+        and notty_menu_ext.utf8_truncate_bytes(text, 4000)
+        or string.sub(text, 1, 4000)
 
     -- replace actual linebreaks with ASS linebreaks
     text = string.gsub(text, '\n', '\\N')
@@ -4010,6 +4012,7 @@ local function track_menu_item_width(item, fontsize, gap)
         return notty_menu_ext.track_action_width(item, fontsize)
     end
     local dot_pad = item.info and 0 or 16
+    local badge_pad = (item.badge and notty_menu_ext) and (notty_menu_ext.track_badge_width(item.badge, fontsize) + 14) or 0
     if item.head and item.flag_lang then
         local asset, flag_w = get_flag_geometry(item.flag_lang)
         if asset then
@@ -4018,10 +4021,10 @@ local function track_menu_item_width(item, fontsize, gap)
             if item.tail and item.tail ~= "" then
                 w = w + gap + text_width(item.tail:gsub("^%s+", ""), fontsize)
             end
-            return w + dot_pad
+            return w + dot_pad + badge_pad
         end
     end
-    return text_width(item.full or "", fontsize) + dot_pad
+    return text_width(item.full or "", fontsize) + dot_pad + badge_pad
 end
 
 -- Button the menu hangs from; nil while hidden (narrow window) or mid-rebuild.
@@ -4041,15 +4044,17 @@ end
 local function track_menu_build(ttype)
     update_tracklist()
     local cur = get_track(ttype)
+    local track_count = #tracks_osc[ttype]
     local items
-    if ttype == "sub" and #tracks_osc.sub == 0 then
+    if ttype == "sub" and track_count == 0 then
         items = { { info = true, full = "No subtitle tracks loaded" } }
     else
         items = { { osc_id = 0, selected = (cur == 0), full = texts.off } }
     end
     local name_map = get_track_name_map()
     local mode = user_opts.track_language_mode or "code"
-    for n = 1, #tracks_osc[ttype] do
+    local short_kind = (ttype == "sub") and "Subtitle" or ((ttype == "audio") and "Audio" or "Video")
+    for n = 1, track_count do
         local track = tracks_osc[ttype][n]
         local lang, title = 'unknown', ''
         if not (track.lang == nil) then lang = track.lang end
@@ -4059,7 +4064,7 @@ local function track_menu_build(ttype)
             title = track.metadata["name"]
         end
         if type(title) ~= "string" then title = "" end
-        title = title:gsub("[\r\n]+", " ")
+        title = title:gsub("[\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
         local item = { osc_id = n, mpv_id = track.id, selected = (track.id == tonumber(mp.get_property(ttype))) }
         local drew_flag = (mode == "flag") and flag_drawn(lang)
         local lang_label
@@ -4072,73 +4077,138 @@ local function track_menu_build(ttype)
                 lang_label = format_track_label(lang, mode, name_map)
             end
         end
+        if title == "" and lang_label == nil and track.external and track["external-filename"] and notty_menu_ext then
+            local ext_lbl = notty_menu_ext.clean_external_sub_label(track["external-filename"])
+            if ext_lbl then title = ext_lbl end
+        end
         local label
         if lang_label ~= nil then
-            local sep = (mode == "name") and " — " or " "
-            label = (title ~= "") and (lang_label .. sep .. title) or lang_label
+            if title ~= "" then
+                -- Avoid duplicating language name when title already starts with it (e.g. "English (SDH)")
+                if title:lower():sub(1, #lang_label) == lang_label:lower() then
+                    label = title
+                else
+                    local sep = (mode == "name" or mode == "flag") and " · " or " "
+                    label = lang_label .. sep .. title
+                end
+            else
+                label = lang_label
+            end
         else
             label = title
         end
-        item.full = (label ~= "" and label or track_fallback_label(ttype, n))
+        item.full = (label ~= "" and label or (short_kind .. " " .. tostring(n)))
+        if notty_menu_ext and notty_menu_ext.track_meta_badge then
+            item.badge = notty_menu_ext.track_meta_badge(ttype, track, title)
+        end
         if drew_flag then
             item.head = ""
-            if lang_label and title ~= "" and label:sub(1, #lang_label) == lang_label then
-                item.tail = label:sub(#lang_label + 1):gsub("^%s+", "")
-                if item.tail == "" then item.tail = nil end
-            end
+            item.tail = item.full
             item.flag_lang = lang
         end
         items[#items + 1] = item
     end
-    if ttype == "sub" and notty_menu_ext then
-        notty_menu_ext.append_sub_track_actions(items)
-    end
+    local footer = (ttype == "sub" and notty_menu_ext and notty_menu_ext.build_sub_track_footer)
+        and notty_menu_ext.build_sub_track_footer() or nil
     local header = track_header(ttype)
     local fontsize = user_opts.track_menu_font_size or 18
-    local gap = user_opts.track_flag_gap or 2
-    local width = text_width(header, fontsize)
+    local gap = math.max(6, user_opts.track_flag_gap or 3)
+    local header_count_str = track_count > 0 and (cur > 0 and string.format("%d / %d", cur, track_count) or tostring(track_count)) or ""
+    local width = text_width(header, fontsize) + (header_count_str ~= "" and (text_width(header_count_str, math.max(11, math.floor(fontsize * 0.72))) + 24) or 0)
     for _, item in ipairs(items) do
         width = math.max(width, track_menu_item_width(item, fontsize, gap))
     end
-    return header, items, width
+    if footer then
+        for _, item in ipairs(footer) do
+            width = math.max(width, track_menu_item_width(item, fontsize, gap))
+        end
+    end
+    return header, items, math.min(width, 460), footer, track_count
 end
 
 function track_menu_refresh()
     local m = state.track_menu
     if not m then return end
-    local header, items, width = track_menu_build(m.ttype)
-    m.header, m.items, m.width = header, items, width
+    local header, items, width, footer, track_count = track_menu_build(m.ttype)
+    m.header, m.items, m.width, m.footer, m.track_count = header, items, width, footer, track_count
     local max_rows = math.floor(user_opts.track_menu_max_rows or 8)
     local max_off = math.max(0, #items - max_rows)
     if m.offset > max_off then m.offset = max_off end
-    if m.pressed and (m.pressed < 1 or m.pressed > #items) then m.pressed = nil end
+    if m.pressed and m.pressed > 0 and m.pressed > #items then m.pressed = nil end
+    if m.kb_selected and m.kb_selected > #items then m.kb_selected = nil end
     -- keep the selected row in view after external changes
     local sel = get_track(m.ttype) + 1
     if sel < m.offset + 1 or sel > m.offset + max_rows then
-        m.offset = math.min(math.max(0, sel - max_rows), max_off)
+        m.offset = math.max(0, math.min(max_off, sel - math.floor(max_rows / 2) - 1))
     end
     request_tick()
+end
+
+function track_menu_move(delta)
+    local m = state.track_menu
+    if not m or #m.items == 0 then return end
+    local n = #m.items
+    local idx = m.kb_selected
+    if not idx then
+        local cur = get_track(m.ttype) + 1
+        idx = (cur >= 1 and cur <= n) and cur or (delta > 0 and 0 or (n + 1))
+    end
+    for _ = 1, n do
+        idx = idx + delta
+        if idx < 1 then idx = n elseif idx > n then idx = 1 end
+        local it = m.items[idx]
+        if it and not it.sep and not it.info then
+            m.kb_selected = idx
+            local max_rows = math.max(3, math.floor(user_opts.track_menu_max_rows or 8))
+            if idx <= m.offset then m.offset = idx - 1
+            elseif idx > m.offset + max_rows then m.offset = idx - max_rows end
+            reset_timeout()
+            request_tick()
+            return
+        end
+    end
 end
 
 function open_track_menu(ttype)
     if ttype ~= "video" and ttype ~= "audio" and ttype ~= "sub" then return end
     if notty_picker then notty_picker.close() end
     close_adv_menu() -- only one dropdown at a time
-    if not track_menu_anchor(ttype) then
-        show_tracklist(ttype) -- button hidden (narrow window): legacy block list
-        return
-    end
-    local header, items, width = track_menu_build(ttype)
+    local header, items, width, footer, track_count = track_menu_build(ttype)
     local max_rows = math.floor(user_opts.track_menu_max_rows or 8)
+    local max_off = math.max(0, #items - max_rows)
     local cur = get_track(ttype)
     local sel_idx = cur + 1
     local offset = 0
-    if sel_idx > max_rows then offset = math.min(sel_idx - max_rows, math.max(0, #items - max_rows)) end
-    state.track_menu = { ttype = ttype, header = header, items = items, width = width, offset = offset, pressed = nil, born = mp.get_time() }
+    if #items > max_rows and sel_idx > 1 then
+        offset = math.max(0, math.min(max_off, sel_idx - math.floor(max_rows / 2) - 1))
+    end
+    state.track_menu = {
+        ttype = ttype, header = header, items = items, footer = footer,
+        track_count = track_count, width = width, offset = offset,
+        pressed = nil, kb_selected = nil, born = mp.get_time(),
+    }
     state.track_menu_fading = nil -- a fresh open replaces any closing fade
     reset_timeout()
     show_osc()
     mp.add_forced_key_binding("ESC", "modernx-track-menu-close", close_track_menu)
+    mp.add_forced_key_binding("WHEEL_UP", "modernx-track-menu-wup", function() process_event("wheel_up", "press") end)
+    mp.add_forced_key_binding("WHEEL_DOWN", "modernx-track-menu-wdown", function() process_event("wheel_down", "press") end)
+    mp.add_forced_key_binding("UP", "modernx-track-menu-up", function() track_menu_move(-1) end, { repeatable = true })
+    mp.add_forced_key_binding("DOWN", "modernx-track-menu-down", function() track_menu_move(1) end, { repeatable = true })
+    mp.add_forced_key_binding("PGUP", "modernx-track-menu-pgup", function()
+        track_menu_scroll(-math.max(4, math.floor(user_opts.track_menu_max_rows or 8) - 1))
+    end, { repeatable = true })
+    mp.add_forced_key_binding("PGDWN", "modernx-track-menu-pgdn", function()
+        track_menu_scroll(math.max(4, math.floor(user_opts.track_menu_max_rows or 8) - 1))
+    end, { repeatable = true })
+    mp.add_forced_key_binding("ENTER", "modernx-track-menu-enter", function()
+        local m = state.track_menu
+        if m and m.kb_selected and m.items[m.kb_selected] then track_menu_select(m.items[m.kb_selected]) end
+    end)
+    mp.add_forced_key_binding("KP_ENTER", "modernx-track-menu-kp-enter", function()
+        local m = state.track_menu
+        if m and m.kb_selected and m.items[m.kb_selected] then track_menu_select(m.items[m.kb_selected]) end
+    end)
     request_tick()
 end
 
@@ -4153,7 +4223,14 @@ function close_track_menu()
         state.track_menu_fading = nil
     end
     state.track_menu = nil
-    mp.remove_key_binding("modernx-track-menu-close")
+    for _, name in ipairs({
+        "modernx-track-menu-close", "modernx-track-menu-wup", "modernx-track-menu-wdown",
+        "modernx-track-menu-up", "modernx-track-menu-down",
+        "modernx-track-menu-pgup", "modernx-track-menu-pgdn",
+        "modernx-track-menu-enter", "modernx-track-menu-kp-enter",
+    }) do
+        mp.remove_key_binding(name)
+    end
     request_tick()
 end
 
@@ -4231,7 +4308,6 @@ function track_menu_geometry()
     local m = state.track_menu
     if not m then return nil end
     local anchor = track_menu_anchor(m.ttype)
-    if not anchor then return nil end
     local fontsize = user_opts.track_menu_font_size or 18
     if fontsize <= 0 then fontsize = 18 end
     local max_rows = math.floor(user_opts.track_menu_max_rows or 8)
@@ -4242,51 +4318,79 @@ function track_menu_geometry()
     local pad_x, pad_y = 14, 8
     local header_h = fontsize * 1.2
     local total = #m.items
-    local visible = math.min(total, max_rows)
-    local scrollable = total > max_rows
+    local footer_n = (m.footer and #m.footer) or 0
+    local footer_gap = (footer_n > 0) and 10 or 0
+    local footer_h = footer_gap + footer_n * row_h
     -- >>> CUSTOM Desuka <<<
     -- Scrollbar air: rows end sb_gap before the bar, the bar sits sb_right
     -- from the right edge (mirrors the rows' left inset), and the first
     -- row clears the header separator by top_gap.
     local sb_w, sb_right, sb_gap, top_gap = 4, 4, 5, 6
     -- <<< CUSTOM Desuka >>>
+    local y1_pref = anchor and (anchor.hitbox.y1 - 8) or math.max(120, osc_param.playresy - 108)
+    local avail_rows = math.floor((y1_pref - 8 - (pad_y * 2 + header_h + top_gap + footer_h)) / row_h)
+    local eff_max_rows = math.max(3, math.min(max_rows, avail_rows > 0 and avail_rows or max_rows))
+    local visible = math.min(total, eff_max_rows)
+    local scrollable = total > eff_max_rows
     local sb_reserve = scrollable and (sb_gap + sb_w + sb_right) or 0
     local menu_w = m.width + pad_x * 2 + sb_reserve
-    local max_w = osc_param.playresx - 8
+    local max_w = math.max(180, osc_param.playresx - 16)
     if menu_w > max_w then menu_w = max_w end
-    local menu_h = pad_y * 2 + header_h + top_gap + visible * row_h
-    local cx = (anchor.hitbox.x1 + anchor.hitbox.x2) / 2
-    local x0 = cx - menu_w / 2
-    x0 = math.max(4, math.min(x0, osc_param.playresx - menu_w - 4))
-    local y1 = anchor.hitbox.y1 - 8
+    local menu_h = pad_y * 2 + header_h + top_gap + visible * row_h + footer_h
+    local x0
+    if anchor then
+        local cx = (anchor.hitbox.x1 + anchor.hitbox.x2) / 2
+        x0 = cx - menu_w / 2
+        x0 = math.max(8, math.min(x0, osc_param.playresx - menu_w - 8))
+    else
+        -- Narrow / portrait fallback when cy_* button is hidden: clean bottom-left anchor
+        x0 = math.max(8, math.min(12, osc_param.playresx - menu_w - 8))
+    end
+    local y1 = y1_pref
     local y0 = y1 - menu_h
-    if y0 < 4 then y0 = 4 y1 = y0 + menu_h end
+    if y0 < 8 then y0 = 8 y1 = y0 + menu_h end
+    local list_top = y0 + pad_y + header_h + top_gap
+    local list_bottom = list_top + visible * row_h
     local rows = {}
     for i = 1, visible do
         local idx = m.offset + i
         if idx > total then break end
         rows[#rows + 1] = {
-            x0 = x0, y0 = y0 + pad_y + header_h + top_gap + (i - 1) * row_h,
-            x1 = x0 + menu_w - sb_reserve, y1 = y0 + pad_y + header_h + top_gap + i * row_h,
+            x0 = x0, y0 = list_top + (i - 1) * row_h,
+            x1 = x0 + menu_w - sb_reserve, y1 = list_top + i * row_h,
             index = idx,
         }
+    end
+    local footer_rows = {}
+    local footer_div_y = nil
+    if footer_n > 0 then
+        footer_div_y = list_bottom + math.floor(footer_gap / 2)
+        local fy = list_bottom + footer_gap
+        for fi = 1, footer_n do
+            footer_rows[#footer_rows + 1] = {
+                x0 = x0, y0 = fy + (fi - 1) * row_h,
+                x1 = x0 + menu_w, y1 = fy + fi * row_h,
+                footer_index = fi,
+            }
+        end
     end
     local sb = nil
     if scrollable then
         sb = { x0 = x0 + menu_w - sb_right - sb_w, w = sb_w,
-            top = y0 + pad_y + header_h + top_gap, bottom = y1 - pad_y }
+            top = list_top, bottom = list_bottom }
     end
     return { x0 = x0, y0 = y0, x1 = x0 + menu_w, y1 = y0 + menu_h,
         row_h = row_h, fontsize = fontsize, header_h = header_h,
         pad_x = pad_x, pad_y = pad_y, visible = visible,
-        scrollable = scrollable, rows = rows, sb = sb }
+        scrollable = scrollable, rows = rows, sb = sb,
+        footer_rows = footer_rows, footer_div_y = footer_div_y }
 end
 
 local function render_track_menu_one(ass, m, g, fade, dy, allow_hover)
     local mx, my = get_virt_mouse_pos()
     if not allow_hover then mx, my = -9999, -9999 end -- fading snapshot: no hover
     local p = notty_menu_ext and notty_menu_ext.palette() or nil
-    local gap = user_opts.track_flag_gap or 2
+    local gap = math.max(6, user_opts.track_flag_gap or 3)
     local row_r = math.max(0, user_opts.track_menu_radius or 5) -- >>> EDIT Desuka <<< -- rounded rows/scrollbar
     local bg_col = p and p.bg or osc_color_convert(sanitize_hex_color(user_opts.track_menu_bg_color, "#141414"))
     local bg_op = tonumber(user_opts.track_menu_bg_opacity)
@@ -4309,6 +4413,15 @@ local function render_track_menu_one(ass, m, g, fade, dy, allow_hover)
     ass:an(4)
     ass:append("{\\blur0\\bord0\\1c&H" .. h_col .. "&\\fs" .. h_fs .. "\\fn" .. user_opts.font .. "\\b1\\fsp0.8\\alpha&H" .. fa .. "&}")
     ass:append(h_txt)
+    if (m.track_count or 0) > 0 then
+        local cur_tr = get_track(m.ttype)
+        local cnt_txt = cur_tr > 0 and string.format("%d / %d", cur_tr, m.track_count) or tostring(m.track_count)
+        ass:new_event()
+        ass:pos(g.x1 - g.pad_x, g.y0 + dy + g.pad_y + g.header_h / 2)
+        ass:an(6)
+        ass:append("{\\blur0\\bord0\\1c&H" .. h_col .. "&\\fs" .. h_fs .. "\\fn" .. user_opts.font .. "\\b0\\fsp0.4\\alpha&H" .. fa .. "&}")
+        ass:append(cnt_txt)
+    end
     ass:new_event()
     ass:pos(0, 0)
     ass:an(7)
@@ -4329,7 +4442,7 @@ local function render_track_menu_one(ass, m, g, fade, dy, allow_hover)
             ass:append("{\\blur0\\bord0\\1c&H" .. (p and p.fg_muted or "8E8E98") .. "&\\fs" .. math.max(13, g.fontsize - 1) .. "\\fn" .. user_opts.font .. "\\alpha&H" .. fa .. "&}")
             ass:append(track_menu_fit(item.full or "", r.x1 - tx - 4, g.fontsize))
         elseif item then
-            local hovered = mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1
+            local hovered = (mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1) or (m.kb_selected == r.index)
             local pressed = (m.pressed == r.index) and hovered
             if item.selected or pressed then
                 if notty_menu_ext then
@@ -4367,10 +4480,15 @@ local function render_track_menu_one(ass, m, g, fade, dy, allow_hover)
                 ass:append("●")
                 tx = tx + 15
             end
+            local right_edge = r.x1 - 8
+            if item.badge and notty_menu_ext and notty_menu_ext.draw_track_badge then
+                local bw = notty_menu_ext.draw_track_badge(ass, item.badge, right_edge, ty, g.fontsize, item.selected, hovered, fade, p)
+                if bw > 0 then right_edge = right_edge - bw - 10 end
+            end
             local txt_col = (item.selected or hovered) and (p and p.fg or "FFFFFF") or (p and p.fg_dim or "D1D1D6")
             local txt_bold = item.selected and "\\b1" or "\\b0"
             local style = "{\\blur0\\bord0\\1c&H" .. txt_col .. "&\\fs" .. g.fontsize .. "\\fn" .. user_opts.font .. txt_bold .. "\\alpha&H" .. fa .. "&}"
-            local avail = r.x1 - tx - 4 -- text must stay inside the rounded box
+            local avail = math.max(20, right_edge - tx) -- text stays clear of badge & scrollbar
             local asset, flag_w, flag_h = nil, 0, 0
             if item.flag_lang then asset, flag_w, flag_h = get_flag_geometry(item.flag_lang) end
             if item.head and asset then
@@ -4432,6 +4550,28 @@ local function render_track_menu_one(ass, m, g, fade, dy, allow_hover)
             ass:new_event(); ass:pos(0, 0); ass:an(7)
             ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. fa .. "&}")
             ass:draw_start(); ass:round_rect_cw(sb_x0, y, sb_x0 + sb_w, y + h, math.max(0, math.min(row_r, sb_w / 2, h / 2))); ass:draw_stop()
+        end
+    end
+    if g.footer_rows and #g.footer_rows > 0 and m.footer and notty_menu_ext then
+        if g.footer_div_y then
+            ass:new_event(); ass:pos(0, 0); ass:an(7)
+            ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. string.format("%02X", math.floor((1 - 0.10 * fade) * 255 + 0.5)) .. "&}")
+            ass:draw_start()
+            ass:rect_cw(g.x0 + g.pad_x, g.footer_div_y + dy, g.x1 - g.pad_x, g.footer_div_y + dy + 1)
+            ass:draw_stop()
+        end
+        for _, r in ipairs(g.footer_rows) do
+            local item = m.footer[r.footer_index]
+            if item then
+                local hovered = mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1
+                local pressed = (m.pressed == -r.footer_index) and hovered
+                if pressed then
+                    notty_menu_ext.draw_row_highlight(ass, r.x0, r.y0 + dy, r.x1, r.y1 + dy, row_r, true, fade, p)
+                elseif hovered then
+                    notty_menu_ext.draw_row_highlight(ass, r.x0, r.y0 + dy, r.x1, r.y1 + dy, row_r, false, fade, p)
+                end
+                notty_menu_ext.render_track_action(ass, item, r, g, dy, fade, fa)
+            end
         end
     end
 end
@@ -4522,20 +4662,22 @@ end
 function track_menu_handle_event(source, what)
     local m = state.track_menu
     if not m then return false end
-    if source == "mouse_move" then return false end
+    if source == "mouse_move" then
+        m.kb_selected = nil
+        return false
+    end
     local mx, my = get_virt_mouse_pos()
     local g = track_menu_geometry()
     if not g then close_track_menu() return false end
     local inside = mx >= g.x0 and mx <= g.x1 and my >= g.y0 and my <= g.y1
     if source == "wheel_up" or source == "wheel_down" then
         if inside then
-            track_menu_scroll(source == "wheel_down" and 1 or -1)
+            local step = (#m.items > 20) and 3 or 2
+            track_menu_scroll(source == "wheel_down" and step or -step)
             return true
         end
-        -- Outside the box: swallow so neither volume nor seekbar react
-        -- while the dropdown is open (modal like outside clicks), but let
-        -- another track button keep its wheel action.
-        if track_menu_on_cy_button(mx, my) then return false end
+        -- Outside the box (including over cy_* buttons, volume bar, or bare video):
+        -- ALWAYS swallow wheel while popover is open so volume never changes and menu never closes.
         reset_timeout()
         request_tick()
         return true
@@ -4557,6 +4699,18 @@ function track_menu_handle_event(source, what)
                     return true
                 end
             end
+            if g.footer_rows and m.footer then
+                for _, r in ipairs(g.footer_rows) do
+                    local it = m.footer[r.footer_index]
+                    if it and not it.sep and not it.info
+                        and mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1 then
+                        track_menu_drop_gesture()
+                        m.pressed = -r.footer_index
+                        request_tick()
+                        return true
+                    end
+                end
+            end
             -- inside the box but not on a row (header/padding/scrollbar):
             -- swallow so the click can't leak to the seekbar underneath
             if inside then
@@ -4575,10 +4729,20 @@ function track_menu_handle_event(source, what)
                 local p = m.pressed
                 m.pressed = nil
                 track_menu_drop_gesture()
-                for _, r in ipairs(g.rows) do
-                    if mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1 and r.index == p then
-                        track_menu_select(m.items[r.index])
-                        return true
+                if p > 0 then
+                    for _, r in ipairs(g.rows) do
+                        if mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1 and r.index == p then
+                            track_menu_select(m.items[r.index])
+                            return true
+                        end
+                    end
+                elseif p < 0 and g.footer_rows and m.footer then
+                    local fi = -p
+                    for _, r in ipairs(g.footer_rows) do
+                        if mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1 and r.footer_index == fi then
+                            track_menu_select(m.footer[fi])
+                            return true
+                        end
                     end
                 end
                 request_tick()
@@ -4826,8 +4990,7 @@ function adv_menu_item_state(cmd)
         or c == "script-binding qol/audio-headphone"
         or c == "script-binding qol/audio-night"
         or c == "script-binding qol/audio-dialogue"
-        or c == "script-binding qol/audio-voice"
-        or c == "script-binding qol/audio-bass" then
+        or c == "script-binding qol/audio-voice" then
         local preset = mp.get_property_native("user-data/qol/audio-preset") or "default"
         local target = c:match("qol/audio%-(%w+)$")
         if target == "voice" then target = "dialogue" end
@@ -4860,7 +5023,7 @@ function adv_menu_group_state(name)
         else return { kind = "group_val", accent = false, text = "Off" } end
     elseif name == "Preset" then
         local p = mp.get_property_native("user-data/qol/audio-preset") or "default"
-        local map = { default = "Flat", downmix = "Downmix", headphone = "Spatial", night = "Night", dialogue = "Dialogue", voice = "Dialogue", bass = "Bass" }
+        local map = { default = "Flat", downmix = "Downmix", headphone = "Spatial", night = "Night", dialogue = "Dialogue", voice = "Dialogue" }
         return { kind = "group_val", accent = (p ~= "default"), text = map[p] or p }
     elseif name == "Speed" then
         local spd = mp.get_property_number("speed", 1.0) or 1.0
@@ -4956,8 +5119,12 @@ end
 
 function adv_menu_nav_bind()
     mp.add_forced_key_binding("ESC", "modernx-adv-menu-close", close_adv_menu)
+    mp.add_forced_key_binding("WHEEL_UP", "modernx-adv-menu-wup", function() process_event("wheel_up", "press") end)
+    mp.add_forced_key_binding("WHEEL_DOWN", "modernx-adv-menu-wdown", function() process_event("wheel_down", "press") end)
     mp.add_forced_key_binding("UP", "modernx-adv-menu-up", function() adv_menu_move(-1) end, { repeatable = true })
     mp.add_forced_key_binding("DOWN", "modernx-adv-menu-down", function() adv_menu_move(1) end, { repeatable = true })
+    mp.add_forced_key_binding("PGUP", "modernx-adv-menu-pgup", function() adv_menu_scroll(-5) end, { repeatable = true })
+    mp.add_forced_key_binding("PGDWN", "modernx-adv-menu-pgdn", function() adv_menu_scroll(5) end, { repeatable = true })
     mp.add_forced_key_binding("ENTER", "modernx-adv-menu-enter", function()
         local m = state.adv_menu
         if m and m.selected and m.items[m.selected] then adv_menu_run(m.items[m.selected]) end
@@ -4998,7 +5165,9 @@ end
 
 function adv_menu_nav_unbind()
     for _, name in ipairs({
-        "modernx-adv-menu-close", "modernx-adv-menu-up", "modernx-adv-menu-down",
+        "modernx-adv-menu-close", "modernx-adv-menu-wup", "modernx-adv-menu-wdown",
+        "modernx-adv-menu-up", "modernx-adv-menu-down",
+        "modernx-adv-menu-pgup", "modernx-adv-menu-pgdn",
         "modernx-adv-menu-enter", "modernx-adv-menu-kp-enter",
         "modernx-adv-menu-right", "modernx-adv-menu-left", "modernx-adv-menu-bs",
     }) do
@@ -5264,12 +5433,10 @@ function adv_menu_handle_event(source, what)
                     end
                 end
             end
-            adv_menu_scroll(source == "wheel_down" and 1 or -1)
+            adv_menu_scroll(source == "wheel_down" and 2 or -2)
             return true
         end
-        -- Outside the box: swallow so neither volume nor seekbar react
-        -- while the modal menu is open, but let toggle buttons keep theirs.
-        if adv_menu_on_toggle_button(mx, my) then return false end
+        -- Outside the box: ALWAYS swallow wheel while modal menu is open (never leak to volume/buttons).
         reset_timeout()
         request_tick()
         return true
@@ -5538,6 +5705,28 @@ function render_adv_menu_one(ass, m, g, fade, dy, allow_hover)
             ass:new_event(); ass:pos(0, 0); ass:an(7)
             ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. fa .. "&}")
             ass:draw_start(); ass:round_rect_cw(sb_x0, y, sb_x0 + sb_w, y + h, math.max(0, math.min(row_r, sb_w / 2, h / 2))); ass:draw_stop()
+        end
+    end
+    if g.footer_rows and #g.footer_rows > 0 and m.footer and notty_menu_ext then
+        if g.footer_div_y then
+            ass:new_event(); ass:pos(0, 0); ass:an(7)
+            ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. string.format("%02X", math.floor((1 - 0.10 * fade) * 255 + 0.5)) .. "&}")
+            ass:draw_start()
+            ass:rect_cw(g.x0 + g.pad_x, g.footer_div_y + dy, g.x1 - g.pad_x, g.footer_div_y + dy + 1)
+            ass:draw_stop()
+        end
+        for _, r in ipairs(g.footer_rows) do
+            local item = m.footer[r.footer_index]
+            if item then
+                local hovered = mx >= r.x0 and mx <= r.x1 and my >= r.y0 and my <= r.y1
+                local pressed = (m.pressed == -r.footer_index) and hovered
+                if pressed then
+                    notty_menu_ext.draw_row_highlight(ass, r.x0, r.y0 + dy, r.x1, r.y1 + dy, row_r, true, fade, p)
+                elseif hovered then
+                    notty_menu_ext.draw_row_highlight(ass, r.x0, r.y0 + dy, r.x1, r.y1 + dy, row_r, false, fade, p)
+                end
+                notty_menu_ext.render_track_action(ass, item, r, g, dy, fade, fa)
+            end
         end
     end
 end
@@ -7549,7 +7738,9 @@ local function osc_init()
         if state.is_URL then
             local title = "Loading description..."
             if state.descriptionLoaded then
-                title = state.videoDescription:sub(1, 300)
+                title = (notty_menu_ext and notty_menu_ext.utf8_truncate_bytes)
+                    and notty_menu_ext.utf8_truncate_bytes(state.videoDescription, 300)
+                    or state.videoDescription:sub(1, 300)
             end
             -- get rid of new lines
             title = string.gsub(title, '\\N', ' ')
@@ -7772,13 +7963,13 @@ local function osc_init()
         function()
             track_menu_cycle('video', -1)
         end
-    ne.eventresponder['wheel_up_press'] = -- >>> EDIT Desuka <<< -- wheel parity with cy_audio/cy_sub
-        function()
-            track_menu_cycle('video', 1)
-        end
-    ne.eventresponder['wheel_down_press'] = -- >>> EDIT Desuka <<< -- wheel parity with cy_audio/cy_sub
+    ne.eventresponder['wheel_up_press'] = -- >>> EDIT Desuka <<< -- natural scroll: up = previous track
         function()
             track_menu_cycle('video', -1)
+        end
+    ne.eventresponder['wheel_down_press'] = -- >>> EDIT Desuka <<< -- natural scroll: down = next track
+        function()
+            track_menu_cycle('video', 1)
         end
     ne.eventresponder['shift+mbtn_left_down'] =
         function()
@@ -7828,11 +8019,11 @@ local function osc_init()
         end
     ne.eventresponder['wheel_up_press'] =
         function()
-            track_menu_cycle('audio', 1)
+            track_menu_cycle('audio', -1)
         end
     ne.eventresponder['wheel_down_press'] =
         function()
-            track_menu_cycle('audio', -1)
+            track_menu_cycle('audio', 1)
         end
     ne.eventresponder['shift+mbtn_left_down'] =
         function() mp.commandv("script-binding", "select/select-aid") end
@@ -7882,11 +8073,11 @@ local function osc_init()
         end
     ne.eventresponder['wheel_up_press'] =
         function()
-            track_menu_cycle('sub', 1)
+            track_menu_cycle('sub', -1)
         end
     ne.eventresponder['wheel_down_press'] =
         function()
-            track_menu_cycle('sub', -1)
+            track_menu_cycle('sub', 1)
         end
     ne.eventresponder['shift+mbtn_left_down'] =
         function()
@@ -8491,11 +8682,8 @@ autohide.compute_mouse_over_osc = function()
         end
     end
     if state.track_menu and state.osc_visible then
-        local mg = track_menu_geometry()
-        if mg and mouse_hit_coords(mg.x0, mg.y0, mg.x1, mg.y1) then
-            mouse_over_osc = true
-            menu_hovered = true
-        end
+        mouse_over_osc = true
+        menu_hovered = true
     end
     -- >>> CUSTOM Desuka <<<
     -- Top-left menu button lives outside the input box: hovering it
@@ -8508,11 +8696,8 @@ autohide.compute_mouse_over_osc = function()
         end
     end
     if state.adv_menu and state.osc_visible then
-        local mg = adv_menu_geometry()
-        if mg and mouse_hit_coords(mg.x0, mg.y0, mg.x1, mg.y1) then
-            mouse_over_osc = true
-            menu_hovered = true
-        end
+        mouse_over_osc = true
+        menu_hovered = true
     end
     if notty_picker and notty_picker.is_open() then
         mouse_over_osc = true
@@ -8913,15 +9098,12 @@ local function render()
         local mg = state.track_menu and track_menu_geometry() or adv_menu_geometry()
         if mg then
             -- >>> CUSTOM Desuka <<<
-            -- While a dropdown is open, every click must reach the script
-            -- (the video area has no click binding of its own): fullscreen
-            -- input area, the menu handler dismisses outside clicks itself.
+            -- While a dropdown is open, every click/wheel must reach the script
+            -- and autohide must stay paused so the popover never vanishes mid-scroll.
             set_virt_mouse_area(0, 0, osc_param.playresx, osc_param.playresy, 'input')
+            mouse_over_osc = true
+            menu_hovered = true
             -- <<< CUSTOM Desuka >>>
-            if mouse_hit_coords(mg.x0, mg.y0, mg.x1, mg.y1) then
-                mouse_over_osc = true
-                menu_hovered = true
-            end
         else
             close_track_menu()
             close_adv_menu()
@@ -9246,7 +9428,7 @@ function process_event(source, what)
     -- >>> CUSTOM Desuka <<<
     -- Keep mouse_in_window synced before modal early-returns so hover & clicks
     -- always get live coordinates even if a modal opened via keyboard or after mouse_leave.
-    if source == 'mouse_move' or source == 'mbtn_left' or source == 'mbtn_right' or source == 'shift+mbtn_left' then
+    if source == 'mouse_move' or source == 'mbtn_left' or source == 'mbtn_right' or source == 'shift+mbtn_left' or source == 'wheel_up' or source == 'wheel_down' then
         state.mouse_in_window = true
     end
     -- Native ModernX unified picker gets first pick of all mouse events while open.

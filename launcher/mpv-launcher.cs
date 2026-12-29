@@ -46,6 +46,33 @@ class MpvLauncher
         return sb.ToString();
     }
 
+    static string ResolveMediaArg(string arg)
+    {
+        if (string.IsNullOrEmpty(arg)) return arg;
+        // Leave URIs (http://, https://, ytdl://, etc.) and UNC paths untouched
+        int schemeIdx = arg.IndexOf("://", StringComparison.Ordinal);
+        if (schemeIdx > 0)
+        {
+            bool validScheme = char.IsLetter(arg[0]);
+            for (int i = 1; i < schemeIdx && validScheme; i++)
+            {
+                char c = arg[i];
+                if (!char.IsLetterOrDigit(c) && c != '+' && c != '-' && c != '.')
+                    validScheme = false;
+            }
+            if (validScheme) return arg;
+        }
+        if (arg.StartsWith("\\\\", StringComparison.Ordinal)) return arg;
+        try
+        {
+            return Path.GetFullPath(arg);
+        }
+        catch
+        {
+            return arg;
+        }
+    }
+
     static bool TrySendToExisting(List<string> files)
     {
         try
@@ -60,7 +87,8 @@ class MpvLauncher
                     for (int i = 0; i < files.Count; i++)
                     {
                         string mode = (i == 0) ? "replace" : "append";
-                        writer.WriteLine("{\"command\":[\"loadfile\"," + JsonEscape(files[i]) + ",\"" + mode + "\"]}");
+                        string resolved = ResolveMediaArg(files[i]);
+                        writer.WriteLine("{\"command\":[\"loadfile\"," + JsonEscape(resolved) + ",\"" + mode + "\"]}");
                     }
                     if (files.Count > 0)
                     {
@@ -98,8 +126,32 @@ class MpvLauncher
     static string QuoteArg(string a)
     {
         if (string.IsNullOrEmpty(a)) return "\"\"";
-        if (a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
-        return "\"" + a.Replace("\"", "\\\"") + "\"";
+        if (a.IndexOfAny(new[] { ' ', '\t', '\n', '\r', '"' }) < 0) return a;
+        var sb = new StringBuilder(a.Length + 4);
+        sb.Append('"');
+        int backslashes = 0;
+        for (int i = 0; i < a.Length; i++)
+        {
+            char c = a[i];
+            if (c == '\\')
+            {
+                backslashes++;
+            }
+            else if (c == '"')
+            {
+                sb.Append('\\', backslashes * 2 + 1);
+                sb.Append('"');
+                backslashes = 0;
+            }
+            else
+            {
+                if (backslashes > 0) { sb.Append('\\', backslashes); backslashes = 0; }
+                sb.Append(c);
+            }
+        }
+        if (backslashes > 0) sb.Append('\\', backslashes * 2);
+        sb.Append('"');
+        return sb.ToString();
     }
 
     [STAThread]
@@ -144,6 +196,12 @@ class MpvLauncher
         if (!forceNew && !hasCliFlags && TrySendToExisting(files))
         {
             return;
+        }
+
+        if (forceNew)
+        {
+            // Disable named pipe on explicit --new-window so it does not collide with the primary instance
+            passthrough.Insert(0, "--input-ipc-server=");
         }
 
         var psi = new ProcessStartInfo

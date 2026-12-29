@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.1.1"
+local NOTTY_VERSION = "2.1.2"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -526,17 +526,45 @@ if not is_windows then
                     toast("warn", "qol-clip", "Clipboard is empty", 2.2)
                     return
                 end
-                local clip = (res.stdout or ""):gsub("^%s+", ""):gsub("%s+$", "")
-                clip = clip:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
-                if clip == "" then
-                    toast("warn", "qol-clip", "Clipboard is empty", 2.2)
-                    return
+                local raw_clip = (res.stdout or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+                local function decode_file_uri(u)
+                    local p = u:match("^file://localhost(/.*)$") or u:match("^file://(/.*)$")
+                    if not p then return nil end
+                    return (p:gsub("%%(%x%x)", function(hex) return string.char(tonumber(hex, 16)) end))
                 end
-                if clip:match("^[%a%+%-%.]+://") or utils.file_info(clip) then
-                    mp.commandv("loadfile", clip, "replace")
+                local local_files = {}
+                local first_url = nil
+                for line in raw_clip:gmatch("[^\n]+") do
+                    local s = line:gsub("^%s+", ""):gsub("%s+$", "")
+                    s = s:gsub('^"(.*)"$', "%1"):gsub("^'(.*)'$", "%1")
+                    if s ~= "" then
+                        local fp = decode_file_uri(s)
+                        if fp and utils.file_info(fp) then
+                            local_files[#local_files + 1] = fp
+                        elseif utils.file_info(s) then
+                            local_files[#local_files + 1] = s
+                        elseif not first_url and s:match("^[%a%+%-%.]+://%S+") then
+                            first_url = s
+                        end
+                    end
+                end
+                if #local_files > 0 then
+                    mp.commandv("loadfile", local_files[1], "replace")
+                    for idx = 2, #local_files do
+                        mp.commandv("loadfile", local_files[idx], "append")
+                    end
+                    if #local_files > 1 then
+                        toast("info", "qol-clip", string.format("Opened %d files from clipboard", #local_files), 2.6)
+                    else
+                        toast("info", "qol-clip", "Opening from clipboard...", 2.4)
+                    end
+                elseif first_url then
+                    mp.commandv("loadfile", first_url, "replace")
                     toast("info", "qol-clip", "Opening from clipboard...", 2.4)
-                else
+                elseif raw_clip:match("%S") then
                     toast("warn", "qol-clip", "Clipboard does not contain a valid URL or file path", 2.8)
+                else
+                    toast("warn", "qol-clip", "Clipboard is empty", 2.2)
                 end
             end)
         end
@@ -1319,11 +1347,28 @@ do
         mp.commandv("script-message", "sponsorblock-done")
     end
 
+    local function strip_sponsorblock_chapters()
+        local chapters = mp.get_property_native("chapter-list") or {}
+        local cleaned = {}
+        local removed = false
+        for _, ch in ipairs(chapters) do
+            if ch.title and ch.title:find("%[SponsorBlock%]") then
+                removed = true
+            else
+                cleaned[#cleaned + 1] = ch
+            end
+        end
+        if removed then
+            mp.set_property_native("chapter-list", cleaned)
+            mp.commandv("script-message", "sponsorblock-done")
+        end
+    end
+
     mp.register_event("file-loaded", function()
         segments = {}
         skipped_ids = {}
         active_vid = extract_yt_id(mp.get_property("path") or "")
-        if not active_vid then return end
+        if not active_vid or not prefs.sponsorblock then return end
 
         local vid = active_vid
         local url = "https://sponsor.ajay.app/api/skipSegments?videoID=" .. vid
@@ -1335,7 +1380,7 @@ do
             capture_stderr = true,
             args = { curl_exe, "-sL", "--max-time", "8", url },
         }, function(ok, res)
-            if not ok or not res or res.status ~= 0 or vid ~= active_vid then return end
+            if not prefs.sponsorblock or not ok or not res or res.status ~= 0 or vid ~= active_vid then return end
             local parsed = utils.parse_json(res.stdout or "")
             if type(parsed) ~= "table" or #parsed == 0 then return end
             segments = {}
@@ -1370,6 +1415,11 @@ do
         prefs.sponsorblock = not prefs.sponsorblock
         save_prefs()
         mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
+        if not prefs.sponsorblock then
+            segments = {}
+            skipped_ids = {}
+            strip_sponsorblock_chapters()
+        end
         toast(prefs.sponsorblock and "success" or "info", "qol-sb",
             "YouTube SponsorBlock: " .. (prefs.sponsorblock and "ON" or "OFF"), 2.2)
     end)
@@ -2888,12 +2938,14 @@ do
         { key = "Ctrl+F",          desc = "Search Subtitle Dialogue & Jump to Quote" },
         { key = "Ctrl+Shift+S",    desc = "Search & Download Subtitles Online" },
         { key = "Ctrl+Shift+O",    desc = "Load External Subtitle File" },
+        { key = "Ctrl+Shift+A",    desc = "Load External Audio Track" },
         { key = "v / z / x / Z",   desc = "Toggle Subs / Sync ±0.1s (Alt+z/x ±1s) / Reset" },
         { key = "Shift+G / F",     desc = "Bigger / Smaller Subtitles" },
         { key = "n",               desc = "Cycle Audio Presets (Downmix / Spatial / Night / Dialogue)" },
         { key = "Ctrl+1 / 2 / 0",  desc = "Anime4K Crisp / Soft / Off" },
         { key = "d",               desc = "Toggle Debanding (Fix Color Banding)" },
         { key = "b / Shift+B",     desc = "Save Scene Bookmark / Jump to Bookmark" },
+        { key = "Menu / Ctrl+K",   desc = "Sleep Timer (End of File / 15-60m)" },
         { key = "s / Shift+S",     desc = "Organized Screenshot (With / Without Subs)" },
         { key = "l",               desc = "Set A-B Loop (then Capture > Export MP4 / GIF)" },
         { key = "Shift+I",         desc = "Toggle Stats Overlay" },
@@ -3357,8 +3409,10 @@ do
 
     local function clamp_str(s, max_len)
         s = tostring(s or "")
-        if #s < 2 then s = s .. "  " end
-        if #s > max_len then s = s:sub(1, max_len - 3) .. "..." end
+        if utf8_len(s) < 2 then s = s .. "  " end
+        if utf8_len(s) > max_len then
+            s = utf8_sub_chars(s, math.max(1, max_len - 3)) .. "..."
+        end
         return s
     end
 

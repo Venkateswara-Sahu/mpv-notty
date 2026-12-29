@@ -178,11 +178,14 @@ try {
     Copy-Item "$RepoRoot\installer\uninstall.ps1" (Join-Path $instSub "uninstall.ps1") -Force
     Copy-Item "$RepoRoot\launcher\mpv-launcher.cs" (Join-Path $instSub "mpv-launcher.cs") -Force
 
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText((Join-Path $InstallDir ".cpu-arch"), $CpuArch, $utf8NoBom)
+
     if ($useHighQuality) {
         $mpvConfPath = Join-Path $ConfigDir "mpv.conf"
         $c = Get-Content $mpvConfPath -Raw
         $c = $c -replace "vo=gpu-next", "vo=gpu-next`nprofile=high-quality"
-        Set-Content -Path $mpvConfPath -Value $c -Encoding UTF8
+        [System.IO.File]::WriteAllText($mpvConfPath, $c, $utf8NoBom)
     }
 
     # 5. Compile transparent single-instance launcher locally using built-in Windows C# compiler

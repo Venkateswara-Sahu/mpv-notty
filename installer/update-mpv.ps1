@@ -8,7 +8,9 @@ param(
     [switch]$MpvOnly,
     [switch]$ConfigOnly,
     [switch]$Yes,
-    [switch]$NoPause
+    [switch]$NoPause,
+    [ValidateSet("", "v3", "standard")]
+    [string]$CpuArch = ""
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +18,14 @@ $installDir = Split-Path -Parent $PSScriptRoot
 $mpvExe = Join-Path $installDir "mpv.exe"
 $portableCfg = Join-Path $installDir "portable_config"
 $configDir = if (Test-Path $portableCfg) { $portableCfg } else { Join-Path $env:APPDATA "mpv" }
+if (-not $CpuArch) {
+    $archFile = Join-Path $installDir ".cpu-arch"
+    if (Test-Path $archFile) {
+        $savedArch = (Get-Content $archFile -Raw).Trim().ToLower()
+        if ($savedArch -eq "standard" -or $savedArch -eq "v3") { $CpuArch = $savedArch }
+    }
+    if (-not $CpuArch) { $CpuArch = "v3" }
+}
 $headers = @{ "User-Agent" = "mpv-notty-updater" }
 $nottyRepo = "Venkateswara-Sahu/mpv-notty"
 $DesukaCommit = "46cc91932dbbd7e18f8ba2509f12d858802ebb22"
@@ -47,11 +57,13 @@ for ($i = 0; $i -lt 10; $i++) {
 # 1. Update shinchiro mpv binary
 # ------------------------------------------------------------------------------
 if (-not $ConfigOnly) {
-    Write-Host "[1/2] Checking latest shinchiro mpv (x86_64-v3) release..." -ForegroundColor Cyan
+    $archLabel = if ($CpuArch -eq "standard") { "x86_64 standard" } else { "x86_64-v3" }
+    Write-Host "[1/2] Checking latest shinchiro mpv ($archLabel) release..." -ForegroundColor Cyan
     try {
         $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest" -Headers $headers
-        $asset = $rel.assets | Where-Object { $_.name -like "mpv-x86_64-v3-*.7z" } | Select-Object -First 1
-        if (-not $asset) { throw "Could not find mpv-x86_64-v3 asset in release $($rel.tag_name)." }
+        $pattern = if ($CpuArch -eq "standard") { "mpv-x86_64-20*.7z" } else { "mpv-x86_64-v3-*.7z" }
+        $asset = $rel.assets | Where-Object { $_.name -like $pattern -and ($CpuArch -eq "v3" -or $_.name -notlike "*-v3-*") } | Select-Object -First 1
+        if (-not $asset) { throw "Could not find mpv ($archLabel) asset matching $pattern in release $($rel.tag_name)." }
 
         $localVer = if (Test-Path $mpvExe) { (& $mpvExe --version | Select-Object -First 1) } else { "" }
         $localHash = if ($localVer -match "-g([0-9a-f]+)") { $Matches[1] } else { "" }

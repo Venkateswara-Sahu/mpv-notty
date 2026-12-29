@@ -174,27 +174,52 @@ function M.draw_scrollbar(ass, right_x, top, bottom, visible, total, offset, fad
     ass:draw_stop()
 end
 
+-- UTF-8 safe byte-budget truncation (never splits a multi-byte codepoint)
+function M.utf8_truncate_bytes(s, max_bytes)
+    s = tostring(s or "")
+    if not max_bytes or max_bytes <= 0 then return "" end
+    if #s <= max_bytes then return s end
+    local i = max_bytes
+    -- Walk back past any UTF-8 continuation bytes (10xxxxxx = 0x80..0xBF)
+    while i > 0 do
+        local b = s:byte(i)
+        if b < 0x80 or b >= 0xC0 then break end
+        i = i - 1
+    end
+    if i <= 0 then return "" end
+    local lead = s:byte(i)
+    local seq_len = 1
+    if lead >= 0xF0 then seq_len = 4
+    elseif lead >= 0xE0 then seq_len = 3
+    elseif lead >= 0xC0 then seq_len = 2 end
+    if i + seq_len - 1 > max_bytes then
+        return s:sub(1, i - 1)
+    end
+    return s:sub(1, i + seq_len - 1)
+end
+
 -- Elevated obsidian glass card: soft ambient drop shadow + border + surface + subtle top sheen
 function M.draw_glass_card(ass, x0, y0, x1, y1, rad, fade, p)
     p = p or M.palette()
     local r = math.max(6, rad or 10)
+    local body_op = math.max(0.95, p.bg_op or 0.96)
     -- Soft ambient drop shadow
     ass:new_event(); ass:pos(0, 0); ass:an(7)
-    ass:append("{\\blur14\\bord0\\1c&H000000&\\alpha&H" .. M.alpha_hex(0.46 * fade) .. "&}")
+    ass:append("{\\blur14\\bord0\\1c&H000000&\\alpha&H" .. M.alpha_hex(0.50 * fade) .. "&}")
     ass:draw_start()
     ass:round_rect_cw(x0 - 2, y0 + 4, x1 + 2, y1 + 8, r + 2)
     ass:draw_stop()
 
     -- Crisp 1px hairline border
     ass:new_event(); ass:pos(0, 0); ass:an(7)
-    ass:append("{\\blur0\\bord0\\1c&H" .. p.bd .. "&\\alpha&H" .. M.alpha_hex(0.85 * fade) .. "&}")
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.bd .. "&\\alpha&H" .. M.alpha_hex(0.90 * fade) .. "&}")
     ass:draw_start()
     ass:round_rect_cw(x0 - 1, y0 - 1, x1 + 1, y1 + 1, r + 1)
     ass:draw_stop()
 
-    -- Obsidian glass body
+    -- Obsidian glass body (high-contrast opacity prevents underlying OSC text bleed)
     ass:new_event(); ass:pos(0, 0); ass:an(7)
-    ass:append("{\\blur0\\bord0\\1c&H" .. p.bg .. "&\\alpha&H" .. M.alpha_hex(p.bg_op * fade) .. "&}")
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.bg .. "&\\alpha&H" .. M.alpha_hex(body_op * fade) .. "&}")
     ass:draw_start()
     ass:round_rect_cw(x0, y0, x1, y1, r)
     ass:draw_stop()
@@ -625,40 +650,146 @@ function M.refresh_adv_states(m)
 end
 
 -- =============================================================================
--- Smart Anchored CC Track Popover Extensions
+-- Smart Anchored CC Track Popover Extensions & Track Metadata Badges
 -- =============================================================================
-function M.append_sub_track_actions(items)
+local CODEC_LABELS = {
+    eac3 = "EAC3", ac3 = "AC3", aac = "AAC", opus = "OPUS", flac = "FLAC",
+    dts = "DTS", truehd = "TrueHD", mp3 = "MP3", vorbis = "OGG",
+    alac = "ALAC", mlp = "MLP", wmav2 = "WMA",
+    subrip = "SRT", srt = "SRT", ass = "ASS", ssa = "SSA",
+    webvtt = "VTT", vtt = "VTT", mov_text = "TX3G",
+    hdmv_pgs_subtitle = "PGS", dvd_subtitle = "VOB", dvb_subtitle = "DVB",
+    hevc = "HEVC", h265 = "HEVC", h264 = "H264", avc = "H264",
+    av1 = "AV1", vp9 = "VP9", mpeg2video = "MPEG2",
+}
+
+local function format_codec_short(codec)
+    local c = tostring(codec or ""):lower()
+    if c == "" then return nil end
+    if CODEC_LABELS[c] then return CODEC_LABELS[c] end
+    if c:sub(1, 4) == "pcm_" then return "PCM" end
+    if #c <= 6 then return c:upper() end
+    return nil
+end
+
+local function format_channels_short(ch)
+    local n = tonumber(ch)
+    if not n or n <= 0 then return nil end
+    if n == 8 then return "7.1"
+    elseif n == 6 then return "5.1"
+    elseif n == 2 then return "2.0"
+    elseif n == 1 then return "1.0"
+    end
+    return tostring(n) .. "ch"
+end
+
+function M.track_meta_badge(ttype, track, title_str)
+    if type(track) ~= "table" then return nil end
+    local parts = {}
+    local tlow = tostring(title_str or ""):lower()
+    local codec = format_codec_short(track.codec)
+    if ttype == "audio" then
+        local ch = format_channels_short(track["demux-channel-count"])
+        if ch and not tlow:find(ch, 1, true) then parts[#parts + 1] = ch end
+        if codec and not tlow:find(codec:lower(), 1, true) then parts[#parts + 1] = codec end
+        if track.default then parts[#parts + 1] = "DEF" end
+    elseif ttype == "sub" then
+        if codec then parts[#parts + 1] = codec end
+        if track.external then parts[#parts + 1] = "EXT" end
+        if track.forced and not tlow:find("forced", 1, true) then parts[#parts + 1] = "FORCED" end
+        if track["hearing-impaired"] and not tlow:find("sdh", 1, true) then parts[#parts + 1] = "SDH" end
+        if track.default and not track.forced and not track.external then parts[#parts + 1] = "DEF" end
+    elseif ttype == "video" then
+        local vh = tonumber(track["demux-h"])
+        if vh and vh > 0 then parts[#parts + 1] = tostring(vh) .. "p" end
+        if codec then parts[#parts + 1] = codec end
+    end
+    if #parts == 0 then return nil end
+    return table.concat(parts, " · ")
+end
+
+function M.clean_external_sub_label(ext_path)
+    local s = tostring(ext_path or "")
+    if s == "" then return nil end
+    s = s:gsub("\\", "/")
+    local name = s:match("([^/]+)$") or s
+    name = name:gsub("%.[^%.]+$", "")
+    name = name:gsub("_", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    if name == "" then return nil end
+    return name
+end
+
+function M.track_badge_width(badge, fontsize)
+    if not badge or badge == "" then return 0 end
+    local bfs = math.max(10, math.floor((fontsize or 18) * 0.64 + 0.5))
+    return host.text_width(badge, bfs) + 12
+end
+
+function M.draw_track_badge(ass, badge, right_x, cy, fontsize, selected, hovered, fade, p)
+    if not badge or badge == "" then return 0 end
+    p = p or M.palette()
+    local bfs = math.max(10, math.floor((fontsize or 18) * 0.64 + 0.5))
+    local bw = host.text_width(badge, bfs) + 12
+    local bh = bfs + 6
+    local x0 = right_x - bw
+    local y0 = cy - bh / 2
+    local bg_op = (selected or hovered) and 0.14 or 0.08
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. M.alpha_hex(bg_op * fade) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0, y0, right_x, y0 + bh, 4)
+    ass:draw_stop()
+    local col = (selected or hovered) and p.fg_dim or p.fg_muted
+    ass:new_event(); ass:pos(x0 + bw / 2, cy); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. col .. "&\\fs" .. bfs
+        .. "\\fn" .. host.user_opts.font .. "\\b0\\fsp0.2\\alpha&H" .. M.alpha_hex(fade) .. "&}")
+    ass:append(badge)
+    return bw
+end
+
+function M.build_sub_track_footer()
     local is_windows = package.config:sub(1, 1) == "\\"
     local load_cmd = is_windows and "script-message-to dialog open add-sub" or "script-binding qol/load-sub"
     local auto_on = mp.get_property_bool("user-data/qol/auto-find-subs", false)
-
-    items[#items + 1] = { sep = true }
-    items[#items + 1] = {
-        action = true,
-        cmd = "script-binding qol/sub-search",
-        full = "Search Subtitles Online...",
-        accent_label = true,
-    }
-    items[#items + 1] = {
-        action = true,
-        keep_open = true,
-        cmd = "script-binding qol/toggle-auto-sub",
-        full = "Auto-Find Missing Subs",
-        toggle_prop = "user-data/qol/auto-find-subs",
-        toggle_on = auto_on,
-    }
-    items[#items + 1] = {
-        action = true,
-        cmd = load_cmd,
-        full = "Load Subtitle File...",
+    return {
+        {
+            action = true,
+            cmd = "script-binding qol/sub-search",
+            full = "Search Subtitles Online...",
+            accent_label = true,
+        },
+        {
+            action = true,
+            keep_open = true,
+            cmd = "script-binding qol/toggle-auto-sub",
+            full = "Auto-Find Missing Subs",
+            toggle_prop = "user-data/qol/auto-find-subs",
+            toggle_on = auto_on,
+        },
+        {
+            action = true,
+            cmd = load_cmd,
+            full = "Load Subtitle File...",
+        },
     }
 end
 
+function M.append_sub_track_actions(items)
+    items[#items + 1] = { sep = true }
+    for _, it in ipairs(M.build_sub_track_footer()) do
+        items[#items + 1] = it
+    end
+end
+
 function M.refresh_track_action_states(m)
-    if not m or not m.items then return end
-    for _, it in ipairs(m.items) do
-        if it.toggle_prop then
-            it.toggle_on = mp.get_property_bool(it.toggle_prop, false)
+    if not m then return end
+    for _, list in ipairs({ m.items, m.footer }) do
+        if type(list) == "table" then
+            for _, it in ipairs(list) do
+                if it.toggle_prop then
+                    it.toggle_on = mp.get_property_bool(it.toggle_prop, false)
+                end
+            end
         end
     end
 end
