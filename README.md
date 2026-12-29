@@ -10,7 +10,7 @@ A lightweight, ready-to-use **mpv** config for **Windows 10/11 & Linux (Wayland 
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **v2.1.0:** Clickable Skip Intro / Credits button with OP/ED seekbar markers, `Ctrl+F` subtitle dialogue search, smart subtitle auto-selection, hold `Space` for `2.0×` speed, `Alt+C` black-bar autocrop, 5 audio presets, lossless `<1s` clip export, `.zip` subtitle loading, sleep timer, and auto-detect anime shaders — built on v2.0.0's modular ModernX UI, `Ctrl+K` Command Palette, and stay-open menus.
+> **v2.1.1:** Clickable Skip Intro / Credits button with OP/ED seekbar markers, `Ctrl+F` subtitle dialogue search, smart subtitle auto-selection, hold `Space` for `2.0×` speed, `Alt+C` black-bar autocrop, 5 audio presets, lossless `<1s` clip export, `.zip` subtitle loading, sleep timer, and auto-detect anime shaders — built on v2.0.0's modular ModernX UI, `Ctrl+K` Command Palette, and stay-open menus.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI" width="880" />

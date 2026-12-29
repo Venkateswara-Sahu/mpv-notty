@@ -55,19 +55,42 @@ function M.alpha_hex(op)
     return string.format("%02X", a)
 end
 
+local _pal_cache = nil
+local _pal_bg, _pal_bd, _pal_fg, _pal_acc, _pal_ok, _pal_warn, _pal_err, _pal_op
+
 function M.palette()
     local uo = host.user_opts
-    local bg_hex = host.sanitize_hex_color(uo.track_menu_bg_color, "#101014")
-    local bd_hex = host.sanitize_hex_color(uo.track_menu_border_color, "#2A2C36")
-    local fg_hex = host.sanitize_hex_color(uo.title_color, "#F5F6F8")
-    local acc_hex = host.sanitize_hex_color(uo.seekbarfg_color, "#ECEEF2")
-    local ok_hex = host.sanitize_hex_color(uo.toast_success_color, "#34D399")
-    local warn_hex = host.sanitize_hex_color(uo.toast_warn_color, "#F59E0B")
-    local err_hex = host.sanitize_hex_color(uo.toast_error_color, "#F87171")
-    local bg_op = tonumber(uo.track_menu_bg_opacity)
+    if _pal_cache
+        and _pal_bg == uo.track_menu_bg_color
+        and _pal_bd == uo.track_menu_border_color
+        and _pal_fg == uo.title_color
+        and _pal_acc == uo.seekbarfg_color
+        and _pal_ok == uo.toast_success_color
+        and _pal_warn == uo.toast_warn_color
+        and _pal_err == uo.toast_error_color
+        and _pal_op == uo.track_menu_bg_opacity then
+        return _pal_cache
+    end
+    _pal_bg = uo.track_menu_bg_color
+    _pal_bd = uo.track_menu_border_color
+    _pal_fg = uo.title_color
+    _pal_acc = uo.seekbarfg_color
+    _pal_ok = uo.toast_success_color
+    _pal_warn = uo.toast_warn_color
+    _pal_err = uo.toast_error_color
+    _pal_op = uo.track_menu_bg_opacity
+
+    local bg_hex = host.sanitize_hex_color(_pal_bg, "#101014")
+    local bd_hex = host.sanitize_hex_color(_pal_bd, "#2A2C36")
+    local fg_hex = host.sanitize_hex_color(_pal_fg, "#F5F6F8")
+    local acc_hex = host.sanitize_hex_color(_pal_acc, "#ECEEF2")
+    local ok_hex = host.sanitize_hex_color(_pal_ok, "#34D399")
+    local warn_hex = host.sanitize_hex_color(_pal_warn, "#F59E0B")
+    local err_hex = host.sanitize_hex_color(_pal_err, "#F87171")
+    local bg_op = tonumber(_pal_op)
     if bg_op == nil or bg_op < 0 or bg_op > 1 then bg_op = 0.96 end
 
-    return {
+    _pal_cache = {
         bg_hex = bg_hex, bg = host.osc_color_convert(bg_hex), bg_op = bg_op,
         bd_hex = bd_hex, bd = host.osc_color_convert(bd_hex),
         surf = host.osc_color_convert(M.blend_hex(bg_hex, fg_hex, 0.055)),
@@ -83,6 +106,7 @@ function M.palette()
         warn_hex = warn_hex, warn = host.osc_color_convert(warn_hex),
         err = host.osc_color_convert(err_hex),
     }
+    return _pal_cache
 end
 
 function M.hover_bg_bgr() return M.palette().hov end

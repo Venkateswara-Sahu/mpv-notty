@@ -650,17 +650,19 @@ end
 validate_language_tables()
 
 -- vector flag artwork (tools/twemoji2ass_flags.py); absent means the tooltip falls back to the plain code
-local FLAG_ASSETS_PATH = "~~/scripts/flag-assets.lua"
-local flag_assets = nil
-local flag_assets_loaded = false
+local flag_state = {
+    path = "~~/scripts/flag-assets.lua",
+    assets = nil,
+    loaded = false,
+}
 -- Loads the vector artwork on first use so the code/name modes never pay
 -- for parsing the bundle. Warns once, including country codes with no art.
-local function ensure_flag_assets()
-    if flag_assets_loaded then
-        return flag_assets
+function flag_state.ensure()
+    if flag_state.loaded then
+        return flag_state.assets
     end
-    flag_assets_loaded = true
-    local path = FLAG_ASSETS_PATH
+    flag_state.loaded = true
+    local path = flag_state.path
     if path:sub(1, 2) == "~~" then
         local ok, expanded = pcall(mp.command_native, { "expand-path", path })
         if ok and type(expanded) == "string" and expanded ~= "" then
@@ -669,13 +671,13 @@ local function ensure_flag_assets()
     end
     local okload, mod = pcall(dofile, path)
     if okload and type(mod) == "table" then
-        flag_assets = mod
+        flag_state.assets = mod
         local seen, missing = {}, {}
         for _, cc in pairs(lang_to_cc) do
             local k = string.lower(cc)
             if not seen[k] then
                 seen[k] = true
-                if flag_assets[k] == nil then
+                if flag_state.assets[k] == nil then
                     missing[#missing + 1] = cc
                 end
             end
@@ -685,17 +687,17 @@ local function ensure_flag_assets()
             mp.msg.warn("modernx: missing flag artwork for " .. table.concat(missing, ", "))
         end
     else
-        mp.msg.warn("modernx: could not load " .. FLAG_ASSETS_PATH
+        mp.msg.warn("modernx: could not load " .. flag_state.path
             .. ", track tooltips will use language codes")
     end
-    return flag_assets
+    return flag_state.assets
 end
 
 local function get_flag_asset(lang)
     if type(lang) ~= "string" or lang == "" then
         return nil
     end
-    if not ensure_flag_assets() then
+    if not flag_state.ensure() then
         return nil
     end
     local norm = (notty_menu_ext and notty_menu_ext.normalize_lang) and notty_menu_ext.normalize_lang(lang) or lang
@@ -707,7 +709,7 @@ local function get_flag_asset(lang)
     if not cc then
         return nil
     end
-    return flag_assets[string.lower(cc)]
+    return flag_state.assets[string.lower(cc)]
 end
 
 -- Scaled artwork cache: coordinates are stored for a 256-unit height and \pN
@@ -9181,45 +9183,40 @@ local function element_has_action(element, action)
 end
 
 -- >>> CUSTOM Desuka <<<
--- Adaptive input backpressure: count mouse moves; engage shedding as soon as
--- the trip count is hit. A 5s timer (below) rolls the window and releases on
--- quiet windows with hysteresis. Shed moves never update last_mouse*, so slow
--- drifts still get through eventually. Clicks/wheels are never shed.
-local flood_moves = 0
-local flood_shedding = false
-local FLOOD_TRIP_COUNT = 750 -- engage above this many moves/window
-local FLOOD_RELEASE_COUNT = 500 -- disengage below this many moves/window
-local FLOOD_MIN_MOVE = 3 -- px: smaller moves are shed while engaged
--- <<< CUSTOM Desuka >>>
+-- Adaptive input backpressure, loop-health diagnostics, and storm-breaker state
+-- grouped into a single table to preserve Lua 5.1 top-level local headroom.
+local diag = {
+    flood_moves = 0,
+    flood_shedding = false,
+    FLOOD_TRIP_COUNT = 750, -- engage above this many moves/window
+    FLOOD_RELEASE_COUNT = 500, -- disengage below this many moves/window
+    FLOOD_MIN_MOVE = 3, -- px: smaller moves are shed while engaged
+    watch_events = 0,
+    watch_mouse = 0,
+    watch_ticks = 0,
+    watch_max_tick = 0,
+    storm_n = 0,
+    storm_t = 0,
+    storm_active = false,
+    storm_limit = 240,
+}
 
--- >>> CUSTOM Desuka <<<
--- Loop-health report at warn level (visible without debug spam):
--- input events per 5s window + slowest tick in the window.
-local watch_events = 0
-local watch_mouse = 0 -- >>> EDIT Desuka <<< -- loop-health mouse share
-local watch_ticks = 0 -- >>> EDIT Desuka <<< -- loop-health tick count
-local watch_max_tick = 0
-local function watch_report()
-    if watch_max_tick > 0.25 or watch_events > 750 then
+function diag.watch_report()
+    if diag.watch_max_tick > 0.25 or diag.watch_events > 750 then
         mp.msg.warn(string.format(
             "modernx: loop health: max_tick=%.0fms inputs=%d mouse=%d ticks=%d%s%s%s%s",
-            watch_max_tick * 1000, watch_events, watch_mouse, watch_ticks,
+            diag.watch_max_tick * 1000, diag.watch_events, diag.watch_mouse, diag.watch_ticks,
             state.track_menu and " menu=open" or "",
             state.adv_menu and " adv=open" or "", -- >>> EDIT Desuka <<<
-            flood_shedding and " shed=1" or "",
+            diag.flood_shedding and " shed=1" or "",
             string.format(" osc=%d in=%d", state.osc_visible and 1 or 0,
                 state.input_enabled and 1 or 0)))
     end
-    watch_events = 0
-    watch_mouse = 0
-    watch_ticks = 0
-    watch_max_tick = 0
+    diag.watch_events = 0
+    diag.watch_mouse = 0
+    diag.watch_ticks = 0
+    diag.watch_max_tick = 0
 end
--- Storm-breaker state: a render storm starves input draining (queue overflow).
-local storm_n = 0
-local storm_t = 0
-local storm_active = false
-local storm_limit = 240
 -- Independent reporter: if ticks themselves stall, the in-tick report would
 -- never fire, so report on a separate timer to tell flood from dead loop.
 -- <<< CUSTOM Desuka >>>
@@ -9228,22 +9225,22 @@ local storm_limit = 240
 -- Single 5s cadence shared by the flood window and the loop-health report
 -- above, so both always cover the same window.
 mp.add_periodic_timer(5, function()
-    if flood_shedding and flood_moves < FLOOD_RELEASE_COUNT then
-        flood_shedding = false
+    if diag.flood_shedding and diag.flood_moves < diag.FLOOD_RELEASE_COUNT then
+        diag.flood_shedding = false
     end
-    flood_moves = 0
-    watch_report()
+    diag.flood_moves = 0
+    diag.watch_report()
 end)
 -- <<< CUSTOM Desuka >>>
 
 function process_event(source, what)
     virt_mouse_cache = nil -- >>> EDIT Desuka <<< -- input always reads live coords
-    watch_events = watch_events + 1 -- >>> EDIT Desuka <<< -- loop-health input rate
+    diag.watch_events = diag.watch_events + 1 -- >>> EDIT Desuka <<< -- loop-health input rate
     if source == 'mouse_move' then -- >>> EDIT Desuka <<< -- arrival rate (pre-shed): what fills the queue
-        flood_moves = flood_moves + 1
-        watch_mouse = watch_mouse + 1 -- >>> EDIT Desuka <<< -- loop-health
-        if flood_moves > FLOOD_TRIP_COUNT and not flood_shedding then
-            flood_shedding = true
+        diag.flood_moves = diag.flood_moves + 1
+        diag.watch_mouse = diag.watch_mouse + 1 -- >>> EDIT Desuka <<< -- loop-health
+        if diag.flood_moves > diag.FLOOD_TRIP_COUNT and not diag.flood_shedding then
+            diag.flood_shedding = true
         end
     end
     -- >>> CUSTOM Desuka <<<
@@ -9322,10 +9319,10 @@ function process_event(source, what)
         -- >>> CUSTOM Desuka <<<
         -- Adaptive shed (engaged above): drop sub-threshold moves only when
         -- idle (no drag) and menu closed. Never consumes the movement budget.
-        if flood_shedding and state.active_element == nil and not state.track_menu and not state.adv_menu then
+        if diag.flood_shedding and state.active_element == nil and not state.track_menu and not state.adv_menu then
             local fdx = state.last_mouseX and math.abs(mouseX - state.last_mouseX) or 999
             local fdy = state.last_mouseY and math.abs(mouseY - state.last_mouseY) or 999
-            if fdx < FLOOD_MIN_MOVE and fdy < FLOOD_MIN_MOVE then
+            if fdx < diag.FLOOD_MIN_MOVE and fdy < diag.FLOOD_MIN_MOVE then
                 return -- shed: no show_osc, no drag handling, no tick
             end
         end
@@ -9368,30 +9365,30 @@ end
 -- called by mpv on every frame
 function tick()
     if not state.enabled then return end
-    watch_ticks = watch_ticks + 1 -- >>> EDIT Desuka <<< -- storm-breaker tick count
+    diag.watch_ticks = diag.watch_ticks + 1 -- >>> EDIT Desuka <<< -- storm-breaker tick count
     -- >>> CUSTOM Desuka <<<
     -- Circuit breaker: shed renders above the storm limit so the loop can
     -- drain input. The limit scales with the display rate (legit ticks/s
     -- ~= display-fps; a storm is orders of magnitude above that).
     -- External events (mouse, playback-time) restart normal ticks on own.
     local storm_now = mp.get_time()
-    if storm_now - storm_t >= 1 then
+    if storm_now - diag.storm_t >= 1 then
         -- Hysteresis on release: a single calm-ish window does not clear a
         -- sustained storm, so transitions (and warns) do not flap.
-        storm_limit = math.max(240, math.ceil(4 / math.max(tick_delay, 1 / 1000)))
-        if storm_active and storm_n <= storm_limit / 2 then
-            storm_active = false
+        diag.storm_limit = math.max(240, math.ceil(4 / math.max(tick_delay, 1 / 1000)))
+        if diag.storm_active and diag.storm_n <= diag.storm_limit / 2 then
+            diag.storm_active = false
             mp.msg.warn("modernx: diag tick storm over")
         end
-        storm_t = storm_now
-        storm_n = 0
+        diag.storm_t = storm_now
+        diag.storm_n = 0
     end
-    storm_n = storm_n + 1
+    diag.storm_n = diag.storm_n + 1
     -- Animated fades re-arm every tick by design and end on their own; only
     -- shed unanimated ticks so a stuck fade can never wedge the breaker on.
-    if storm_n > storm_limit and state.anitype == nil then
-        if not storm_active then
-            storm_active = true
+    if diag.storm_n > diag.storm_limit and state.anitype == nil then
+        if not diag.storm_active then
+            diag.storm_active = true
             mp.msg.warn("modernx: diag tick storm, shedding renders")
         end
         state.tick_last_time = storm_now
@@ -9497,7 +9494,7 @@ function tick()
 
     -- >>> CUSTOM Desuka <<<
     local wdt = mp.get_time() - wt0
-    if wdt > watch_max_tick then watch_max_tick = wdt end
+    if wdt > diag.watch_max_tick then diag.watch_max_tick = wdt end
     -- reporting runs on its own timer, so a dead tick loop still shows up
     -- <<< CUSTOM Desuka >>>
 
@@ -9692,7 +9689,11 @@ mp.observe_property('vo-configured', 'bool', function(_, val)
     request_tick()
 end)
 mp.observe_property('playback-time', 'number', function(_, _)
-    request_tick()
+    if state.osc_visible or state.persistent_progresstoggle
+        or state.show_seek_time ~= nil or state.show_volume_time ~= nil
+        or state.anitype ~= nil or (notty_picker and notty_picker.is_animating()) then
+        request_tick()
+    end
 end)
 mp.observe_property('osd-dimensions', 'native', function(_, _)
     -- (we could use the value instead of re-querying it all the time, but then
@@ -9712,18 +9713,20 @@ mp.set_key_bindings({
 do_enable_key_bindings()
 
 
-local unpause_last_pos = mp.get_property_number("playlist-pos", -1)
-mp.observe_property("playlist-pos", "number", function(_, pos)
-    -- only unpause on an actual navigation, not the initial file load
-    local last_pos = unpause_last_pos
-    unpause_last_pos = pos
+do
+    local unpause_last_pos = mp.get_property_number("playlist-pos", -1)
+    mp.observe_property("playlist-pos", "number", function(_, pos)
+        -- only unpause on an actual navigation, not the initial file load
+        local last_pos = unpause_last_pos
+        unpause_last_pos = pos
 
-    if pos ~= nil and last_pos ~= nil and last_pos ~= -1 and pos ~= last_pos then
-        if mp.get_property_bool("pause") then
-            mp.set_property_bool("pause", false)
+        if pos ~= nil and last_pos ~= nil and last_pos ~= -1 and pos ~= last_pos then
+            if mp.get_property_bool("pause") then
+                mp.set_property_bool("pause", false)
+            end
         end
-    end
-end)
+    end)
+end
 
 --mouse input bindings
 mp.set_key_bindings({

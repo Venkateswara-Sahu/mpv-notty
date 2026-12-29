@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.1.0"
+local NOTTY_VERSION = "2.1.1"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -121,6 +121,36 @@ end
 
 local function save_prefs()
     write_json_file(prefs_path, prefs)
+end
+
+-- Shared cached playback flags & single time-pos dispatcher (avoids 4x 60 Hz IPC observers)
+local qol_is_seeking = false
+local qol_is_idle = mp.get_property_bool("idle-active", true)
+mp.observe_property("seeking", "bool", function(_, v) qol_is_seeking = (v == true) end)
+mp.observe_property("idle-active", "bool", function(_, v) qol_is_idle = (v == true) end)
+
+local time_pos_listeners = {}
+local function register_time_pos_listener(fn)
+    time_pos_listeners[#time_pos_listeners + 1] = fn
+end
+mp.observe_property("time-pos", "number", function(_, val)
+    if val == nil then return end
+    for i = 1, #time_pos_listeners do
+        time_pos_listeners[i](val)
+    end
+end)
+
+local function remove_filter_if_present(prop, label)
+    local list = mp.get_property_native(prop)
+    if type(list) ~= "table" then return end
+    local at_label = "@" .. label
+    for i = 1, #list do
+        local f = list[i]
+        if f and (f.label == label or f.label == at_label) then
+            mp.commandv(prop, "remove", at_label)
+            return
+        end
+    end
 end
 
 -- Initialize live state properties for menus, popovers & HUDs
@@ -663,8 +693,8 @@ do
         internal_seek = false
     end)
 
-    mp.observe_property("time-pos", "number", function(_, val)
-        if val ~= nil and not mp.get_property_bool("seeking", false) then
+    register_time_pos_listener(function(val)
+        if not qol_is_seeking then
             if last_pos == nil or math.abs(val - last_pos) < 2.0 then
                 last_pos = val
             end
@@ -752,8 +782,8 @@ do
         if mode == "voice" then mode = "dialogue" end
         local p = audio_presets[mode]
         if not p then return end
-        mp.commandv("af", "remove", "@notty-audio")
-        mp.commandv("af", "remove", "@qolaudio")
+        remove_filter_if_present("af", "notty-audio")
+        remove_filter_if_present("af", "qolaudio")
         local filt, lbl = p.filter, p.label
         if p.filter_fn then
             filt, lbl = p.filter_fn()
@@ -1152,7 +1182,7 @@ do
         end
     end)
 
-    mp.observe_property("time-pos", "number", function(_, pos)
+    register_time_pos_listener(function(pos)
         update_active_skip(pos)
     end)
 
@@ -1323,8 +1353,8 @@ do
         end)
     end)
 
-    mp.observe_property("time-pos", "number", function(_, pos)
-        if not prefs.sponsorblock or not pos or #segments == 0 then return end
+    register_time_pos_listener(function(pos)
+        if not prefs.sponsorblock or #segments == 0 then return end
         for _, seg in ipairs(segments) do
             if not skipped_ids[seg.id] and pos >= seg.start_t and pos < (seg.end_t - 0.5) then
                 skipped_ids[seg.id] = true
@@ -2010,7 +2040,7 @@ do
         active_prog_pos = mp.get_property_number("time-pos", 0) or 0
         save_progress_snapshot()
     end)
-    mp.observe_property("time-pos", "number", function(_, v) if v and v >= 0 then active_prog_pos = v end end)
+    register_time_pos_listener(function(v) if v >= 0 then active_prog_pos = v end end)
     mp.observe_property("duration", "number", function(_, v) if v and v > 0 then active_prog_dur = v end end)
     mp.observe_property("pause", "bool", function(_, paused) if paused and active_prog_key then save_progress_snapshot() end end)
     mp.register_event("end-file", save_progress_snapshot)
@@ -2632,6 +2662,7 @@ do
 
     -- Smart Subtitle Track Auto-Selection: rescues Signs & Songs / Forced / Commentary traps
     local smart_sub_checked = {}
+    local smart_sub_checked_count = 0
 
     local function norm_sub_lang(lang)
         local l = tostring(lang or ""):lower():gsub("_", "-")
@@ -2663,7 +2694,12 @@ do
 
     local function smart_select_embedded_sub(vid)
         if not vid or smart_sub_checked[vid] then return end
+        if smart_sub_checked_count >= 200 then
+            smart_sub_checked = {}
+            smart_sub_checked_count = 0
+        end
         smart_sub_checked[vid] = true
+        smart_sub_checked_count = smart_sub_checked_count + 1
         -- Respect watch-later / explicit sid=no or already-restored external subs
         local sid_raw = mp.get_property("sid", "no")
         if not sid_raw or sid_raw == "no" or sid_raw == "false" or sid_raw == "" then return end
@@ -2699,21 +2735,31 @@ do
         end
     end
 
+    local sub_load_timers = {}
+    local function cancel_sub_load_timers()
+        for i = 1, #sub_load_timers do
+            sub_load_timers[i]:kill()
+        end
+        sub_load_timers = {}
+    end
+    mp.register_event("end-file", cancel_sub_load_timers)
+
     mp.register_event("file-loaded", function()
+        cancel_sub_load_timers()
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then return end
         local vid = normalize_path(raw)
         if not vid then return end
 
         -- Step 0 (0.15s): Rescue embedded Signs & Songs / Forced trap tracks
-        mp.add_timeout(0.15, function()
+        sub_load_timers[#sub_load_timers + 1] = mp.add_timeout(0.15, function()
             if normalize_path(mp.get_property("path") or "") == vid then
                 smart_select_embedded_sub(vid)
             end
         end)
 
         -- Step 1 (0.4s): Check local torrent Subs/ folders & .zip archives offline
-        mp.add_timeout(0.4, function()
+        sub_load_timers[#sub_load_timers + 1] = mp.add_timeout(0.4, function()
             local cur = normalize_path(mp.get_property("path") or "")
             if cur ~= vid or has_any_subtitle() then return end
             try_load_local_torrent_subs(vid)
@@ -2721,7 +2767,7 @@ do
 
         -- Step 2 (1.2s): Only if STILL no subtitles and user opted into Auto-Find, search online
         if not prefs.auto_find_subs or auto_checked_paths[vid] then return end
-        mp.add_timeout(1.2, function()
+        sub_load_timers[#sub_load_timers + 1] = mp.add_timeout(1.2, function()
             run_online_auto_find(vid, false)
         end)
     end)
@@ -3487,11 +3533,46 @@ end
 -- =============================================================================
 do
     local dialogue_cache = {}
+    local dialogue_cache_order = {}
+    local MAX_CACHE_ENTRIES = 2
+    local MAX_SUB_BYTES = 16 * 1024 * 1024
     local indexing = false
+    local dial_seq = 0
+    local active_tmp_srt = nil
+    local active_extract_proc = nil
     local MAX_CUES = 4000
     local bitmap_codecs = {
         hdmv_pgs_subtitle = true, dvd_subtitle = true, dvb_subtitle = true, xsub = true,
     }
+
+    local function cache_put(key, lines)
+        if not dialogue_cache[key] then
+            if #dialogue_cache_order >= MAX_CACHE_ENTRIES then
+                local oldest = table.remove(dialogue_cache_order, 1)
+                if oldest then dialogue_cache[oldest] = nil end
+            end
+            dialogue_cache_order[#dialogue_cache_order + 1] = key
+        end
+        dialogue_cache[key] = lines
+    end
+
+    local function cleanup_dialogue_state()
+        dial_seq = dial_seq + 1
+        if active_extract_proc then
+            pcall(mp.abort_async_command, active_extract_proc)
+            active_extract_proc = nil
+        end
+        if active_tmp_srt then
+            os.remove(active_tmp_srt)
+            active_tmp_srt = nil
+        end
+        indexing = false
+        dialogue_cache = {}
+        dialogue_cache_order = {}
+    end
+
+    mp.register_event("end-file", cleanup_dialogue_state)
+    mp.register_event("shutdown", cleanup_dialogue_state)
 
     local function clean_sub_text(s)
         if not s then return "" end
@@ -3569,6 +3650,11 @@ do
     end
 
     local function parse_subtitle_file(path)
+        local info = utils.file_info(path)
+        if not info or info.is_dir then return nil end
+        if info.size and info.size > MAX_SUB_BYTES then
+            return nil, "oversized"
+        end
         local f = io.open(path, "rb")
         if not f then return nil end
         local raw = f:read("*all")
@@ -3649,8 +3735,12 @@ do
             if ext_p ~= "" and not ext_p:match("^[%a%+%-%.]+://") then
                 local norm = normalize_path(ext_p)
                 if norm and utils.file_info(norm) then
-                    local lines = parse_subtitle_file(norm)
-                    dialogue_cache[cache_key] = lines
+                    local lines, perr = parse_subtitle_file(norm)
+                    if perr == "oversized" then
+                        toast("warn", "qol-dial", "Subtitle file too large to index (>16 MB)", 3.2)
+                        return
+                    end
+                    cache_put(cache_key, lines)
                     show_dialogue_picker(lines, sub_title)
                     return
                 end
@@ -3664,21 +3754,32 @@ do
             return
         end
 
-        -- Embedded text subtitle: extract asynchronously via FFmpeg into temp .srt
+        -- Embedded text subtitle: extract asynchronously via FFmpeg into unique temp .srt
         local tmp_dir = os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"
-        local tmp_srt = native_path(utils.join_path(tmp_dir, "mpv_notty_dial_" .. tostring(os.time()) .. "_" .. tostring(sel_sub.id) .. ".srt"))
+        dial_seq = dial_seq + 1
+        local my_seq = dial_seq
+        local tmp_srt = native_path(utils.join_path(tmp_dir, string.format(
+            "mpv_notty_sub_%d_%d_%d_%s.srt",
+            os.time(), my_seq, math.random(100000, 999999), tostring(sel_sub.id))))
+        active_tmp_srt = tmp_srt
         local map_spec = sel_sub["ff-index"] and ("0:" .. tostring(sel_sub["ff-index"])) or ("0:s:" .. tostring(sel_emb_idx))
         indexing = true
         toast("info", "qol-dial", "Indexing subtitles...", 8.0, true)
 
-        mp.command_native_async({
+        active_extract_proc = mp.command_native_async({
             name = "subprocess",
             playback_only = true,
             capture_stdout = true,
             capture_stderr = true,
             args = { "ffmpeg", "-y", "-nostdin", "-v", "error", "-i", vid, "-map", map_spec, "-f", "srt", tmp_srt },
         }, function(ok, res)
+            if my_seq ~= dial_seq then
+                os.remove(tmp_srt)
+                return
+            end
             indexing = false
+            active_extract_proc = nil
+            if active_tmp_srt == tmp_srt then active_tmp_srt = nil end
             mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-dial")
             if not ok or (res and res.error_string == "init") then
                 os.remove(tmp_srt)
@@ -3690,10 +3791,14 @@ do
                 toast("warn", "qol-dial", "Could not extract embedded subtitle track", 3.0, true)
                 return
             end
-            local lines = parse_subtitle_file(tmp_srt)
+            local lines, perr = parse_subtitle_file(tmp_srt)
             os.remove(tmp_srt)
-            dialogue_cache[cache_key] = lines
+            if perr == "oversized" then
+                toast("warn", "qol-dial", "Embedded subtitle too large to index (>16 MB)", 3.2, true)
+                return
+            end
             if normalize_path(mp.get_property("path") or "") == vid then
+                cache_put(cache_key, lines)
                 show_dialogue_picker(lines, sub_title)
             end
         end)
@@ -3756,6 +3861,12 @@ do
         end
     end, { complex = true })
 
+    mp.observe_property("focused", "bool", function(_, focused)
+        if focused == false then cancel_hold(true) end
+    end)
+    mp.observe_property("window-minimized", "bool", function(_, minimized)
+        if minimized == true then cancel_hold(true) end
+    end)
     mp.register_event("end-file", function() cancel_hold(true) end)
     mp.register_event("shutdown", function() cancel_hold(true) end)
 end
@@ -3769,8 +3880,8 @@ do
 
     local function clear_autocrop()
         if crop_timer then crop_timer:kill(); crop_timer = nil end
-        mp.commandv("vf", "remove", "@notty-cropdetect")
-        mp.commandv("vf", "remove", "@notty-crop")
+        remove_filter_if_present("vf", "notty-cropdetect")
+        remove_filter_if_present("vf", "notty-crop")
         autocrop_active = false
         mp.set_property_bool("user-data/qol/autocrop-active", false)
     end
@@ -3783,8 +3894,8 @@ do
             return
         end
 
-        mp.commandv("vf", "remove", "@notty-crop")
-        mp.commandv("vf", "remove", "@notty-cropdetect")
+        remove_filter_if_present("vf", "notty-crop")
+        remove_filter_if_present("vf", "notty-cropdetect")
         mp.commandv("vf", "add", "@notty-cropdetect:lavfi=[cropdetect=limit=24:round=2:reset=0]")
 
         local tries = 0
@@ -3800,7 +3911,7 @@ do
                 crop_timer = mp.add_timeout(0.18, sample_crop)
                 return
             end
-            mp.commandv("vf", "remove", "@notty-cropdetect")
+            remove_filter_if_present("vf", "notty-cropdetect")
             local vid_w = mp.get_property_number("video-params/w", 0) or 0
             local vid_h = mp.get_property_number("video-params/h", 0) or 0
             if w and h and x and y and w >= 160 and h >= 90
@@ -3835,6 +3946,7 @@ do
     local fade_timer = nil
     local fade_orig_vol = nil
     local fade_active = false
+    local last_sleep_txt = ""
 
     local function sleep_status_text()
         if sleep_mode == "eof" then return "End of file" end
@@ -3849,7 +3961,20 @@ do
     end
 
     local function sync_sleep_prop()
-        mp.set_property("user-data/qol/sleep-timer", sleep_status_text())
+        local txt = sleep_status_text()
+        if txt ~= last_sleep_txt then
+            last_sleep_txt = txt
+            mp.set_property("user-data/qol/sleep-timer", txt)
+        end
+    end
+
+    local function abort_sleep_fade()
+        if fade_timer then fade_timer:kill(); fade_timer = nil end
+        if fade_active and fade_orig_vol ~= nil then
+            mp.set_property_number("volume", fade_orig_vol)
+        end
+        fade_active = false
+        fade_orig_vol = nil
     end
 
     local function cancel_sleep_timer(silent)
@@ -3927,8 +4052,18 @@ do
     end
 
     mp.observe_property("time-remaining", "number", function(_, rem)
-        if sleep_mode == "eof" and not fade_active and rem ~= nil and rem <= 5.5 and rem > 0 then
+        if sleep_mode ~= "eof" or rem == nil then return end
+        if not fade_active and rem <= 5.5 and rem > 0 then
             trigger_sleep_fade()
+        elseif fade_active and rem > 8.0 then
+            -- User rewound out of the final fade window: abort fade and restore volume, keeping eof armed
+            abort_sleep_fade()
+        end
+    end)
+
+    mp.register_event("end-file", function(ev)
+        if fade_active and ev and ev.reason ~= "eof" then
+            abort_sleep_fade()
         end
     end)
 

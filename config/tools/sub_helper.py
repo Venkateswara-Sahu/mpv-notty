@@ -10,6 +10,7 @@ Usage:
   python sub_helper.py download <index> <video_path>
 """
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -631,6 +632,34 @@ def download_and_save(item: dict, video_path: str, lang3: str) -> str:
     return str(fallback)
 
 
+def _search_cache_path(video_path: str) -> Path:
+    norm = os.path.normcase(os.path.normpath(str(video_path or "")))
+    digest = hashlib.sha256(norm.encode("utf-8", errors="ignore")).hexdigest()[:16]
+    return CACHE_DIR / f"search_{digest}.json"
+
+
+def _prune_search_caches(max_files: int = 10):
+    try:
+        files = sorted(
+            CACHE_DIR.glob("search_*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for old in files[max_files:]:
+            try:
+                old.unlink()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def _write_json_atomic(path: Path, payload: dict):
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def cmd_search(video_path: str, lang_arg: str = "eng", custom_query: str = None):
     langs = resolve_langs(lang_arg)
     items, used_lang, used_query, api_error = [], langs[0], "", None
@@ -645,10 +674,13 @@ def cmd_search(video_path: str, lang_arg: str = "eng", custom_query: str = None)
     if not items and api_error:
         emit({"ok": False, "error": api_error, "api_error": True, "query": used_query})
         return
-    SEARCH_CACHE.write_text(
-        json.dumps({"video_path": video_path, "lang3": used_lang, "items": items}, ensure_ascii=False),
-        encoding="utf-8",
-    )
+    payload = {"video_path": video_path, "lang3": used_lang, "items": items}
+    _write_json_atomic(_search_cache_path(video_path), payload)
+    _prune_search_caches(10)
+    try:
+        _write_json_atomic(SEARCH_CACHE, payload)
+    except Exception:
+        pass
     emit({
         "ok": True,
         "lang": used_lang,
@@ -659,10 +691,13 @@ def cmd_search(video_path: str, lang_arg: str = "eng", custom_query: str = None)
 
 
 def cmd_download(index: int, video_path: str):
-    if not SEARCH_CACHE.exists():
+    cache_file = _search_cache_path(video_path)
+    if not cache_file.exists():
+        cache_file = SEARCH_CACHE
+    if not cache_file.exists():
         emit({"ok": False, "error": "Search expired; please search again"})
         return
-    cached = json.loads(SEARCH_CACHE.read_text(encoding="utf-8"))
+    cached = json.loads(cache_file.read_text(encoding="utf-8"))
     items = cached.get("items", [])
     if index < 0 or index >= len(items):
         emit({"ok": False, "error": "Invalid selection"})
