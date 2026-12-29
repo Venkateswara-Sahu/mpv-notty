@@ -708,6 +708,132 @@ function M.track_meta_badge(ttype, track, title_str)
     return table.concat(parts, " · ")
 end
 
+local BARE_SUB_EXTS = {
+    srt = true, ass = true, ssa = true, vtt = true,
+    sub = true, sup = true, idx = true, smi = true,
+}
+
+local EXT_LANG_TOKENS = {
+    english = "en", eng = "en",
+    spanish = "es", espanol = "es", spa = "es",
+    japanese = "ja", jpn = "ja",
+    korean = "ko", kor = "ko",
+    french = "fr", francais = "fr", fre = "fr", fra = "fr",
+    german = "de", deutsch = "de", ger = "de", deu = "de",
+    italian = "it", italiano = "it", ita = "it",
+    portuguese = "pt", por = "pt", pob = "pt-BR", brazilian = "pt-BR",
+    russian = "ru", rus = "ru",
+    chinese = "zh", mandarin = "zh", chi = "zh", zho = "zh",
+    arabic = "ar", ara = "ar",
+    hindi = "hi", hin = "hi",
+    dutch = "nl", nederlands = "nl", dut = "nl", nld = "nl",
+    polish = "pl", polski = "pl", pol = "pl",
+    turkish = "tr", tur = "tr",
+    swedish = "sv", swe = "sv",
+    indonesian = "id", ind = "id",
+    vietnamese = "vi", vie = "vi",
+    thai = "th", tha = "th",
+    ukrainian = "uk", ukr = "uk",
+    czech = "cs", cze = "cs", ces = "cs",
+    greek = "el", gre = "el", ell = "el",
+    hebrew = "he", heb = "he",
+    hungarian = "hu", hun = "hu",
+    finnish = "fi", fin = "fi",
+    norwegian = "no", nor = "no",
+    danish = "da", dan = "da",
+    romanian = "ro", rum = "ro", ron = "ro",
+}
+
+local EXT_LANG2_SUFFIX = {
+    en = "en", es = "es", ja = "ja", ko = "ko", fr = "fr", de = "de",
+    it = "it", pt = "pt", ru = "ru", zh = "zh", ar = "ar", nl = "nl",
+    pl = "pl", tr = "tr", sv = "sv", id = "id", vi = "vi", th = "th",
+    uk = "uk", cs = "cs", el = "el", he = "he", hu = "hu", fi = "fi",
+    no = "no", da = "da", ro = "ro",
+}
+
+function M.is_bare_sub_ext(title)
+    local t = tostring(title or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    return BARE_SUB_EXTS[t] == true
+end
+
+-- Infer language code + clean descriptive tags for external subtitles when mpv leaves track.lang nil
+-- e.g. "Subs/English.srt" -> "en", ""
+--      "Subs/SDH.eng.HI.srt" -> "en", "SDH"
+--      "Subs/Latin American.spa.srt" -> "es", "Latin America"
+--      "Subs/Forced.eng.srt" -> "en", "Forced"
+--      "Hokum.2026...-[YTS.BZ].srt" (raw_title=="srt") -> nil, ""
+function M.infer_external_sub_info(ext_path, raw_title)
+    local s = tostring(ext_path or "")
+    local bare_ext = M.is_bare_sub_ext(raw_title)
+    if s == "" then return nil, bare_ext and "" or (raw_title or "") end
+    -- Unwrap archive://.../file.zip|inner/path.srt
+    local inner = s:match("|(.+)$")
+    if inner then s = inner end
+    s = s:gsub("\\", "/")
+    local base = (s:match("([^/]+)$") or s):gsub("%.[^%.]+$", "")
+    local low = base:lower()
+
+    local lang = nil
+    local tags = {}
+    local function has_tok(tok)
+        return low:find("%f[%a]" .. tok .. "%f[%A]") ~= nil
+    end
+
+    -- Multi-word regional hints first
+    if low:find("latin%s*american") or has_tok("latino") or has_tok("latam") then
+        lang = "es"
+        tags[#tags + 1] = "Latin America"
+    elseif low:find("brazil") or low:find("pt[%._%-]br") then
+        lang = "pt-BR"
+    elseif low:find("traditional") and (has_tok("chinese") or has_tok("chi") or has_tok("zho") or has_tok("zht")) then
+        lang = "zh"
+        tags[#tags + 1] = "Traditional"
+    elseif low:find("simplified") and (has_tok("chinese") or has_tok("chi") or has_tok("zho")) then
+        lang = "zh"
+        tags[#tags + 1] = "Simplified"
+    end
+
+    if not lang then
+        for word in low:gmatch("[a-z]+") do
+            if EXT_LANG_TOKENS[word] then
+                lang = EXT_LANG_TOKENS[word]
+                break
+            end
+        end
+    end
+    if not lang then
+        -- Check trailing .en / .es / .fr style 2-letter tag right before extension
+        local tail2 = low:match("[%._%- ]([a-z][a-z])$")
+        if tail2 and EXT_LANG2_SUFFIX[tail2] then
+            lang = EXT_LANG2_SUFFIX[tail2]
+        end
+    end
+
+    if has_tok("sdh") or low:find("hearing%s*impaired") or (lang and has_tok("hi") and lang ~= "hi") then
+        tags[#tags + 1] = "SDH"
+    end
+    if has_tok("forced") then
+        tags[#tags + 1] = "Forced"
+    end
+    if has_tok("commentary") then
+        tags[#tags + 1] = "Commentary"
+    end
+    if has_tok("signs") and has_tok("songs") then
+        tags[#tags + 1] = "Signs & Songs"
+    end
+
+    local tag_str = table.concat(tags, " · ")
+    if lang then
+        return lang, tag_str
+    end
+    if bare_ext then
+        -- Video-matching untagged .srt (e.g. Movie.2026-[YTS].srt): let caller use crisp "Subtitle N"
+        return nil, tag_str
+    end
+    return nil, (raw_title and raw_title ~= "" and raw_title or M.clean_external_sub_label(ext_path) or "")
+end
+
 function M.clean_external_sub_label(ext_path)
     local s = tostring(ext_path or "")
     if s == "" then return nil end

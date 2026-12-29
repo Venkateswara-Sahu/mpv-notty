@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.1.2"
+local NOTTY_VERSION = "2.1.3"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -2499,9 +2499,10 @@ do
             end
         end
 
-        -- Prefer standard full dialogue over forced / SDH / commentary
+        -- Prefer standard full dialogue over forced / SDH / commentary / tiny stubs
         if token_match(lower, "forced") or token_match(lower, "signs") then score = score - 40 end
         if token_match(lower, "sdh") or token_match(lower, "cc") or token_match(lower, "commentary") then score = score - 15 end
+        if (fsize or 0) > 0 and (fsize or 0) < 4096 then score = score - 80 end
         if ext == "ass" or ext == "srt" then score = score + 10 end
         -- Larger file gently breaks ties (full dialogue > tiny forced track)
         score = score + math.min(25, math.floor((fsize or 0) / 4096))
@@ -2652,28 +2653,87 @@ do
 
         if #candidates == 0 then return false end
 
+        -- Inspect currently loaded subtitles so we deduplicate paths and rescue tiny (<4 KB) forced/stub siblings
+        local existing_tracks = mp.get_property_native("track-list") or {}
+        local loaded_keys = {}
+        local existing_sub_count = 0
+        local cur_sub = nil
+        for _, t in ipairs(existing_tracks) do
+            if t.type == "sub" then
+                existing_sub_count = existing_sub_count + 1
+                if t.selected then cur_sub = t end
+                if t.external and t["external-filename"] then
+                    local ep = t["external-filename"]
+                    if ep:match("^archive://") then
+                        loaded_keys[path_key(ep)] = true
+                    else
+                        local norm_ep = normalize_path(ep)
+                        if norm_ep then loaded_keys[path_key(norm_ep)] = true end
+                    end
+                end
+            end
+        end
+
+        local selected_is_stub = false
+        if cur_sub and cur_sub.external and cur_sub["external-filename"] then
+            local ep = cur_sub["external-filename"]
+            if not ep:match("^[%a%+%-%.]+://") then
+                local norm_ep = normalize_path(ep)
+                local finfo = norm_ep and utils.file_info(norm_ep) or nil
+                if finfo and finfo.size and finfo.size < 4096 then
+                    selected_is_stub = true
+                end
+            end
+        end
+
+        local filtered = {}
+        for _, c in ipairs(candidates) do
+            if not loaded_keys[path_key(c.path)] then
+                filtered[#filtered + 1] = c
+            end
+        end
+        if #filtered == 0 then return false end
+
         local slang_list = mp.get_property_native("slang")
         if type(slang_list) ~= "table" or #slang_list == 0 then slang_list = { "eng", "en" } end
-        for _, c in ipairs(candidates) do
+        for _, c in ipairs(filtered) do
             c.score = score_local_sub(c.name, c.size, slang_list)
         end
-        table.sort(candidates, function(a, b)
+        table.sort(filtered, function(a, b)
             if a.score ~= b.score then return a.score > b.score end
             return a.name:lower() < b.name:lower()
         end)
 
-        -- Load best local match as selected, and up to 4 additional tracks as available in CC menu
-        local loaded_ok = false
-        for i, c in ipairs(candidates) do
-            local ok_add = pcall(mp.commandv, "sub-add", c.path, loaded_ok and "auto" or "select")
-            if ok_add and not loaded_ok and has_any_subtitle() then
-                loaded_ok = true
-                local src_tag = c.is_archive and " (archive)" or ""
-                toast("success", "qol-subdl", "Loaded local subtitle" .. src_tag .. ": " .. short_filename(c.name, 40), 3.0)
+        -- Auto-select best local sub when:
+        --   (a) no subtitles were loaded yet, OR
+        --   (b) a tiny (<4 KB) external forced/stub file is selected and Subs/ has a full (>=10 KB) track.
+        -- Never override an already-selected full (>=4 KB) or embedded dialogue track.
+        local need_initial_select = (existing_sub_count == 0)
+        local did_select = false
+        local added_any = false
+        for i, c in ipairs(filtered) do
+            local should_select = false
+            if not did_select then
+                if need_initial_select then
+                    should_select = true
+                elseif selected_is_stub and (c.size or 0) >= 10240 then
+                    should_select = true
+                end
             end
-            if i >= 5 then break end
+            local ok_add = pcall(mp.commandv, "sub-add", c.path, should_select and "select" or "auto")
+            if ok_add then
+                added_any = true
+                if should_select and has_any_subtitle() then
+                    did_select = true
+                    mp.set_property_bool("sub-visibility", true)
+                    local src_tag = c.is_archive and " (archive)" or ""
+                    local prefix = selected_is_stub and "Smart Sub" or "Loaded local subtitle"
+                    toast("success", "qol-subdl", prefix .. src_tag .. ": " .. short_filename(c.name, 40), 3.0)
+                end
+            end
+            if i >= 6 then break end
         end
-        return loaded_ok
+        return did_select or added_any
     end
 
     local function run_online_auto_find(vid, force_recheck)
@@ -2808,10 +2868,11 @@ do
             end
         end)
 
-        -- Step 1 (0.4s): Check local torrent Subs/ folders & .zip archives offline
+        -- Step 1 (0.4s): Always scan local torrent Subs/ folders & .zip archives offline
+        -- (deduplicates already-loaded tracks and rescues tiny <4 KB forced/stub siblings)
         sub_load_timers[#sub_load_timers + 1] = mp.add_timeout(0.4, function()
             local cur = normalize_path(mp.get_property("path") or "")
-            if cur ~= vid or has_any_subtitle() then return end
+            if cur ~= vid then return end
             try_load_local_torrent_subs(vid)
         end)
 
@@ -3950,7 +4011,7 @@ do
 
         remove_filter_if_present("vf", "notty-crop")
         remove_filter_if_present("vf", "notty-cropdetect")
-        mp.commandv("vf", "add", "@notty-cropdetect:lavfi=[cropdetect=limit=24:round=2:reset=0]")
+        mp.commandv("vf", "add", "@notty-cropdetect:lavfi=[cropdetect=limit=16:round=2:reset=0]")
 
         local tries = 0
         local function sample_crop()
@@ -3968,8 +4029,14 @@ do
             remove_filter_if_present("vf", "notty-cropdetect")
             local vid_w = mp.get_property_number("video-params/w", 0) or 0
             local vid_h = mp.get_property_number("video-params/h", 0) or 0
+            local left = x or 0
+            local right = (w and x) and (vid_w - (x + w)) or 0
+            local top = y or 0
+            local bottom = (h and y) and (vid_h - (y + h)) or 0
+            local sym_ok = math.abs(left - right) <= 16 and math.abs(top - bottom) <= 16
+            local has_bars = (top >= 12 and bottom >= 12) or (left >= 12 and right >= 12)
             if w and h and x and y and w >= 160 and h >= 90
-                and ((vid_w - w) >= 24 or (vid_h - h) >= 24)
+                and sym_ok and has_bars
                 and (w / h) >= 0.5 and (w / h) <= 4.0 then
                 mp.commandv("vf", "add", string.format("@notty-crop:lavfi=[crop=%d:%d:%d:%d]", w, h, x, y))
                 autocrop_active = true

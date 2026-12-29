@@ -4065,6 +4065,19 @@ local function track_menu_build(ttype)
         end
         if type(title) ~= "string" then title = "" end
         title = title:gsub("[\r\n]+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        -- External subtitle language/tag inference & bare-extension ("srt") / raw-filename cleanup
+        if ttype == "sub" and track.external and notty_menu_ext and notty_menu_ext.infer_external_sub_info then
+            local ext_sfx = title:lower():match("%.([a-z0-9]+)$")
+            local is_bare_or_fname = notty_menu_ext.is_bare_sub_ext(title)
+                or (ext_sfx ~= nil and notty_menu_ext.is_bare_sub_ext(ext_sfx))
+            if is_bare_or_fname or lang == 'unknown' or lang == '' then
+                local ilang, ititle = notty_menu_ext.infer_external_sub_info(track["external-filename"], title)
+                if (lang == 'unknown' or lang == '') and ilang then lang = ilang end
+                if ilang or is_bare_or_fname then
+                    title = ititle or ""
+                end
+            end
+        end
         local item = { osc_id = n, mpv_id = track.id, selected = (track.id == tonumber(mp.get_property(ttype))) }
         local drew_flag = (mode == "flag") and flag_drawn(lang)
         local lang_label
@@ -4077,7 +4090,8 @@ local function track_menu_build(ttype)
                 lang_label = format_track_label(lang, mode, name_map)
             end
         end
-        if title == "" and lang_label == nil and track.external and track["external-filename"] and notty_menu_ext then
+        if title == "" and lang_label == nil and track.external and track["external-filename"] and notty_menu_ext
+            and not notty_menu_ext.is_bare_sub_ext(track.title) then
             local ext_lbl = notty_menu_ext.clean_external_sub_label(track["external-filename"])
             if ext_lbl then title = ext_lbl end
         end
