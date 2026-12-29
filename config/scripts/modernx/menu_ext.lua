@@ -8,6 +8,7 @@
 -- =============================================================================
 
 local mp = require("mp")
+local utils = require("mp.utils")
 local M = {}
 
 local host = nil
@@ -905,6 +906,231 @@ function M.render_seek_hud(ass, pct, delta, icon_glyph, iconfont, cur_time)
             ass:draw_stop()
         end
     end
+end
+
+-- =============================================================================
+-- v2.1.0: OP/ED Seekbar Bands, Interactive Skip Intro Pill & Hold-Speed HUD
+-- =============================================================================
+local skip_seg_raw, skip_seg_cache = nil, nil
+local active_skip_raw, active_skip_cache = nil, nil
+M._skip_pill_hit = nil
+
+local function read_skip_segments()
+    local raw = mp.get_property_native("user-data/qol/skip-segments")
+    if type(raw) ~= "string" or raw == "" then
+        skip_seg_raw, skip_seg_cache = nil, nil
+        return nil
+    end
+    if raw ~= skip_seg_raw then
+        skip_seg_raw = raw
+        local parsed = utils.parse_json(raw)
+        skip_seg_cache = (type(parsed) == "table") and parsed or nil
+    end
+    return skip_seg_cache
+end
+
+local function read_active_skip()
+    local raw = mp.get_property_native("user-data/qol/active-skip")
+    if type(raw) ~= "string" or raw == "" then
+        active_skip_raw, active_skip_cache = nil, nil
+        return nil
+    end
+    if raw ~= active_skip_raw then
+        active_skip_raw = raw
+        local parsed = utils.parse_json(raw)
+        active_skip_cache = (type(parsed) == "table" and parsed.stop) and parsed or nil
+    end
+    return active_skip_cache
+end
+
+function M.draw_skip_ranges(element, elem_ass, get_slider_pos_fn)
+    local dur = mp.get_property_number("duration", 0)
+    if not dur or dur <= 0 then return end
+    local segs = read_skip_segments()
+    if not segs or #segs == 0 then return end
+    local slider_lo = element.layout.slider
+    local elem_geo = element.layout.geometry
+    for _, seg in ipairs(segs) do
+        local s = tonumber(seg.start)
+        local e = tonumber(seg.stop)
+        if s and e and e > s then
+            local s_pct = math.max(0, math.min(100, (s / dur) * 100))
+            local e_pct = math.max(0, math.min(100, (e / dur) * 100))
+            local px0 = get_slider_pos_fn(element, s_pct)
+            local px1 = get_slider_pos_fn(element, e_pct)
+            if px1 > px0 + 1 then
+                -- Cool indigo-silver for OP/Intro/Recap; muted slate-amber for ED/Credits/Preview
+                local is_op = (seg.kind == "intro" or seg.kind == "recap")
+                local col_bgr = is_op and "E8937C" or "7AA3B8"
+                local alpha = is_op and "68" or "74"
+                elem_ass:draw_stop()
+                elem_ass:merge(element.style_ass)
+                elem_ass:append("{\\1c&H" .. col_bgr .. "&\\alpha&H" .. alpha .. "&}")
+                elem_ass:merge(element.static_ass)
+                elem_ass:rect_cw(px0, slider_lo.gap - 0.8, px1, elem_geo.h - slider_lo.gap + 0.8)
+            end
+        end
+    end
+end
+
+local function compute_skip_pill_geom(seg, osc_visible)
+    if not seg then return nil end
+    local pw = host.osc_param.playresx or 1280
+    local ph = host.osc_param.playresy or 720
+    if pw <= 0 or ph <= 0 then return nil end
+    local lbl = tostring(seg.label or "Skip Intro")
+    local fs = 14
+    local lbl_w = math.floor(host.text_width(lbl, fs))
+    local key_w = 22
+    local close_w = 24
+    local pill_h = 38
+    local pad_l = 14
+    local pill_w = pad_l + lbl_w + 10 + key_w + 10 + 1 + 6 + close_w + 8
+    local x1 = pw - 24
+    local x0 = x1 - pill_w
+    local y1 = osc_visible and (ph - 134) or (ph - 82)
+    local y0 = y1 - pill_h
+    local cx1 = x1 - 7
+    local cx0 = cx1 - close_w
+    return {
+        lbl = lbl, fs = fs, lbl_w = lbl_w, key_w = key_w, pad_l = pad_l,
+        x0 = x0, y0 = y0, x1 = x1, y1 = y1, cy = (y0 + y1) / 2,
+        box = { x0 = x0, y0 = y0, x1 = x1, y1 = y1 },
+        close = { x0 = cx0, y0 = y0 + 7, x1 = cx1, y1 = y1 - 7 },
+    }
+end
+
+M._skip_pill_section_enabled = false
+
+function M.has_skip_pill()
+    return M._skip_pill_hit ~= nil or (read_active_skip() ~= nil and not mp.get_property_bool("idle-active", true))
+end
+
+function M.skip_pill_box(osc_visible)
+    if mp.get_property_bool("idle-active", true) then return nil end
+    local seg = read_active_skip()
+    if not seg then return nil end
+    local g = compute_skip_pill_geom(seg, osc_visible == true)
+    return g and g.box or nil
+end
+
+function M.render_skip_pill(ass, osc_visible, suppress)
+    if suppress or mp.get_property_bool("idle-active", true) then
+        M._skip_pill_hit = nil
+        return
+    end
+    local g = compute_skip_pill_geom(read_active_skip(), osc_visible)
+    if not g then
+        M._skip_pill_hit = nil
+        return
+    end
+    local p = M.palette()
+    local x0, y0, x1, y1, cy = g.x0, g.y0, g.x1, g.y1, g.cy
+    local box, cbox = g.box, g.close
+    local cx0 = cbox.x0
+    local mx, my = host.get_virt_mouse_pos()
+    local over_close = mx >= cbox.x0 and mx <= cbox.x1 and my >= cbox.y0 and my <= cbox.y1
+    local over_body = (not over_close) and mx >= box.x0 and mx <= box.x1 and my >= box.y0 and my <= box.y1
+
+    M._skip_pill_hit = { box = box, close = cbox }
+
+    M.draw_glass_card(ass, x0, y0, x1, y1, 10, 1.0, p)
+
+    -- Subtle hover highlight across main action zone
+    if over_body then
+        ass:new_event(); ass:pos(0, 0); ass:an(7)
+        ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(0.14) .. "&}")
+        ass:draw_start()
+        ass:round_rect_cw(x0 + 2, y0 + 2, cx0 - 8, y1 - 2, 8)
+        ass:draw_stop()
+    end
+
+    -- Left accent bar
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\alpha&H" .. M.alpha_hex(over_body and 1.0 or 0.85) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(x0 + 4, cy - 9, x0 + 6.8, cy + 9, 1.4)
+    ass:draw_stop()
+
+    -- Label
+    ass:new_event(); ass:pos(x0 + g.pad_l, cy); ass:an(4)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.fg .. "&\\fs" .. g.fs .. "\\fn" .. host.user_opts.font .. "\\b1}")
+    ass:append(g.lbl)
+
+    -- Recessed 'k' keycap
+    M.draw_keycap(ass, x0 + g.pad_l + g.lbl_w + 10 + g.key_w, cy, "k", 0.92, p)
+
+    -- Divider before dismiss ×
+    local div_x = cx0 - 6
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&HFFFFFF&\\alpha&H" .. M.alpha_hex(0.12) .. "&}")
+    ass:draw_start()
+    ass:rect_cw(div_x, y0 + 9, div_x + 1, y1 - 9)
+    ass:draw_stop()
+
+    -- Dismiss × button
+    ass:new_event(); ass:pos(0, 0); ass:an(7)
+    ass:append("{\\blur0\\bord0\\1c&H" .. (over_close and p.hov or p.surf) .. "&\\alpha&H" .. M.alpha_hex(over_close and 0.95 or 0.55) .. "&}")
+    ass:draw_start()
+    ass:round_rect_cw(cbox.x0, cbox.y0, cbox.x1, cbox.y1, 6)
+    ass:draw_stop()
+
+    ass:new_event(); ass:pos((cbox.x0 + cbox.x1) / 2, cy); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. (over_close and p.fg or p.fg_dim) .. "&\\fs15\\fn" .. host.user_opts.font .. "}")
+    ass:append("×")
+end
+
+function M.handle_skip_pill_event(source, what, mx, my, osc_visible)
+    local hit = M._skip_pill_hit
+    if not hit then
+        local seg = read_active_skip()
+        local g = seg and compute_skip_pill_geom(seg, osc_visible == true) or nil
+        if not g then return false end
+        hit = { box = g.box, close = g.close }
+    end
+    local b = hit.box
+    local inside = mx >= b.x0 and mx <= b.x1 and my >= b.y0 and my <= b.y1
+    if not inside then return false end
+    if source == "mouse_move" then
+        host.request_tick()
+        -- While OSC is hidden, swallow mouse_move over the lowered pill so show_osc()
+        -- does not teleport the pill upward out from under the cursor.
+        return not osc_visible
+    end
+    if source == "mbtn_left" then
+        if what == "up" then
+            local c = hit.close
+            if mx >= c.x0 and mx <= c.x1 and my >= c.y0 and my <= c.y1 then
+                mp.commandv("script-message-to", "qol", "dismiss-active-skip")
+            else
+                mp.commandv("script-message-to", "qol", "skip-active-segment")
+            end
+        end
+        return true
+    end
+    return false
+end
+
+function M.render_speed_hold_hud(ass)
+    local spd = mp.get_property_native("user-data/qol/speed-hold")
+    if type(spd) ~= "string" or spd == "" then return end
+    local pw = host.osc_param.playresx or 1280
+    if pw <= 0 then return end
+    local p = M.palette()
+    local txt = "▶▶  " .. spd
+    local fs = 14
+    local tw = math.floor(host.text_width(txt, fs))
+    local cw = math.max(92, tw + 28)
+    local ch = 34
+    local x0 = math.floor((pw - cw) / 2 + 0.5)
+    local y0 = 24
+    local cy = y0 + ch / 2
+
+    M.draw_glass_card(ass, x0, y0, x0 + cw, y0 + ch, 17, 1.0, p)
+
+    ass:new_event(); ass:pos(x0 + cw / 2, cy); ass:an(5)
+    ass:append("{\\blur0\\bord0\\1c&H" .. p.acc .. "&\\fs" .. fs .. "\\fn" .. host.user_opts.font .. "\\b1}")
+    ass:append(txt)
 end
 
 return M

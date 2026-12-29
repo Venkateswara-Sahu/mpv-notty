@@ -81,7 +81,7 @@ Everything core works out of the box. Install any of these optional tools if you
 # Online keyless subtitle auto-finder & Ctrl+Shift+S search
 winget install Python.Python.3.12
 
-# MP4 & GIF clip exporter (Capture -> Export MP4 / GIF)
+# MP4 & GIF clip exporter and embedded subtitle extraction for Ctrl+F dialogue search
 winget install Gyan.FFmpeg
 
 # Ad-free YouTube & web video playback via Ctrl+V

@@ -34,7 +34,7 @@ local SUB_LANG_CHIPS = {
 local PICKER_KEYS = {
     "mx-pk-esc", "mx-pk-up", "mx-pk-down", "mx-pk-pgup", "mx-pk-pgdn",
     "mx-pk-home", "mx-pk-end", "mx-pk-wheelup", "mx-pk-wheeldown",
-    "mx-pk-enter", "mx-pk-kpenter", "mx-pk-bs", "mx-pk-ctrlu", "mx-pk-any",
+    "mx-pk-enter", "mx-pk-kpenter", "mx-pk-bs", "mx-pk-ctrlu", "mx-pk-space", "mx-pk-any",
 }
 
 function P.init(ctx)
@@ -248,6 +248,18 @@ local function bind_keys()
         if cur.input_mode then cur.input_text = "" else cur.filter = ""; cur.selected, cur.scroll = 1, 0 end
         host.request_tick()
     end)
+    -- Explicitly intercept SPACE so complex hold-speed binding never steals spaces while typing in picker
+    mp.add_forced_key_binding("SPACE", "mx-pk-space", function(ev)
+        if not cur or not ev then return end
+        if ev.event ~= "down" and ev.event ~= "repeat" and ev.event ~= "press" then return end
+        if cur.input_mode then
+            cur.input_text = (cur.input_text or "") .. " "
+        else
+            cur.filter = (cur.filter or "") .. " "
+            cur.selected, cur.scroll = 1, 0
+        end
+        host.request_tick()
+    end, { complex = true, repeatable = true })
     mp.add_forced_key_binding("ANY_UNICODE", "mx-pk-any", function(ev)
         if not cur or not ev then return end
         if ev.event ~= "down" and ev.event ~= "repeat" and ev.event ~= "press" then return end
@@ -273,6 +285,7 @@ function P.open(cfg)
     cfg.hits = {}
     local mx, my = host.get_virt_mouse_pos()
     cfg.last_mx, cfg.last_my = mx, my
+    cfg.kb_nav = true
     cur = cfg
     fading = nil
     bind_keys()
@@ -832,8 +845,10 @@ function P.open_palette()
 
     local smode = mp.get_property_native("user-data/qol/shader-mode") or "off"
     local apreset = mp.get_property_native("user-data/qol/audio-preset") or "default"
+    local sleep_lbl = mp.get_property_native("user-data/qol/sleep-timer") or ""
 
     local items = {
+        { label = "Search Dialogue / Jump to Quote...", category = "Subtitles", keycap = "Ctrl+F", keywords = "dialogue quote subtitle search find lines", run = function() mp.commandv("script-message-to", "qol", "sub-dialogue-search") end },
         { label = "Search Subtitles Online...", category = "Subtitles", keycap = "Ctrl+Shift+S", keywords = "subs download opensubtitles", run = function() mp.commandv("script-binding", "qol/sub-search") end },
         { label = "Load External Subtitle File...", category = "Subtitles", keycap = "Ctrl+Shift+O", keywords = "subs srt ass", run = function() mp.command(sub_load_cmd) end },
         toggle_item("Show Subtitles", "Subtitles", "sub-visibility", "cycle sub-visibility", "subs hide toggle"),
@@ -844,14 +859,17 @@ function P.open_palette()
         { label = "Anime4K: Off (Default / Movies)", category = "Video", keycap = "Ctrl+0", active = smode == "off", run = function() mp.commandv("script-binding", "qol/shader-off") end },
         { label = "Anime4K: Mode A — Crisp (Anime)", category = "Video", keycap = "Ctrl+1", active = smode == "crisp", run = function() mp.commandv("script-binding", "qol/shader-crisp") end },
         { label = "Anime4K: Mode B — Soft (Anime)", category = "Video", keycap = "Ctrl+2", active = smode == "soft", run = function() mp.commandv("script-binding", "qol/shader-soft") end },
+        toggle_item("Auto-Detect Anime Shaders", "Video", "user-data/qol/auto-shader", "script-binding qol/toggle-auto-shader", "anime4k auto detect shader"),
+        toggle_item("Autocrop Black Bars", "Video", "user-data/qol/autocrop-active", "script-message-to qol toggle-autocrop", "crop black bars letterbox ultrawide"),
         toggle_item("Debanding (Fix Color Banding)", "Video", "deband", "script-binding qol/deband", "video filter"),
         { label = "Stream Quality Switcher", category = "Video", keycap = "Alt+Q", keywords = "youtube resolution 4k 1080p", run = function() mp.commandv("script-binding", "qol/stream-quality") end },
         { label = "Reset Picture Settings", category = "Video", keywords = "brightness contrast saturation gamma", run = function() mp.commandv("script-binding", "qol/pic-reset") end },
 
         { label = "Audio Preset: Default (Flat)", category = "Audio", active = apreset == "default", run = function() mp.commandv("script-binding", "qol/audio-default") end },
-        { label = "Audio Preset: Night Mode (Dialogue Boost)", category = "Audio", active = apreset == "night", run = function() mp.commandv("script-binding", "qol/audio-night") end },
-        { label = "Audio Preset: Clear Voice", category = "Audio", active = apreset == "voice", run = function() mp.commandv("script-binding", "qol/audio-voice") end },
-        { label = "Audio Preset: Bass Boost", category = "Audio", active = apreset == "bass", run = function() mp.commandv("script-binding", "qol/audio-bass") end },
+        { label = "Audio Preset: Cinema 5.1→2.0 Downmix", category = "Audio", active = apreset == "downmix", keywords = "surround 5.1 stereo downmix", run = function() mp.commandv("script-binding", "qol/audio-downmix") end },
+        { label = "Audio Preset: Headphone Spatial", category = "Audio", active = apreset == "headphone", keywords = "crossfeed headphones spatial", run = function() mp.commandv("script-binding", "qol/audio-headphone") end },
+        { label = "Audio Preset: Night Mode", category = "Audio", active = apreset == "night", keywords = "compress quiet late night", run = function() mp.commandv("script-binding", "qol/audio-night") end },
+        { label = "Audio Preset: Dialogue Boost", category = "Audio", active = apreset == "dialogue", keywords = "voice speech clear", run = function() mp.commandv("script-binding", "qol/audio-dialogue") end },
 
         { label = "Open Media File...", category = "Open", keycap = "Ctrl+O", run = function() mp.command(open_file_cmd) end },
         { label = "Open URL / Clipboard", category = "Open", keycap = "Ctrl+V", run = function() mp.command(clip_cmd) end },
@@ -860,9 +878,10 @@ function P.open_palette()
         { label = "Playlist", category = "Open", run = P.open_playlist },
         { label = "Chapters", category = "Open", run = P.open_chapters },
 
+        { label = "Sleep Timer...", category = "Playback", badge = (sleep_lbl ~= "" and sleep_lbl or nil), badge_accent = (sleep_lbl ~= ""), keywords = "sleep timer pause fade countdown", run = function() mp.commandv("script-message-to", "qol", "sleep-timer-menu") end },
         { label = "Save Scene Bookmark", category = "Playback", keycap = "b", run = function() mp.commandv("script-binding", "qol/bookmark-add") end },
         { label = "Jump to Bookmark...", category = "Playback", keycap = "Shift+B", run = function() mp.commandv("script-binding", "qol/bookmark-list") end },
-        { label = "Skip Anime Intro (+85s)", category = "Playback", keycap = "k", run = function() mp.commandv("script-binding", "qol/skip-op") end },
+        { label = "Skip Intro / OP (+85s fallback)", category = "Playback", keycap = "k", run = function() mp.commandv("script-binding", "qol/skip-op") end },
         toggle_item("Loop Current File", "Playback", "loop-file", "cycle-values loop-file inf no", "repeat"),
         toggle_item("Auto-Skip OP/ED Chapters", "Playback", "user-data/qol/auto-skip-oped", "script-binding qol/toggle-auto-skip-oped", "anime intro outro"),
         toggle_item("Auto-Pause on Minimize", "Playback", "user-data/qol/auto-pause-minimize", "script-binding qol/toggle-auto-pause", "window"),
@@ -1003,6 +1022,56 @@ function P.open_from_json(payload)
             mode = "bookmarks",
             title = "Scene Bookmarks",
             subtitle = "Click to jump  ·  × to remove",
+            items = items,
+        })
+    elseif mode == "sub_lines" then
+        local lines = d.lines or {}
+        local cur_t = tonumber(d.cur_time) or 0
+        local best_idx = 1
+        for i, ln in ipairs(lines) do
+            local st = tonumber(ln.t) or 0
+            if st <= cur_t + 0.5 then best_idx = i end
+        end
+        for i, ln in ipairs(lines) do
+            local st = tonumber(ln.t) or 0
+            local txt = tostring(ln.text or "")
+            items[#items + 1] = {
+                label = txt,
+                badge = fmt_time(st),
+                active = (i == best_idx),
+                run = function()
+                    mp.commandv("script-message-to", "qol", "sub-dialogue-seek", tostring(st))
+                end,
+            }
+        end
+        local init_scroll = math.max(0, best_idx - 4)
+        P.open({
+            mode = "sub_lines",
+            title = d.title or "Search Dialogue",
+            subtitle = tostring(#items) .. " subtitle lines  ·  Type any quote to jump",
+            items = items,
+            selected = (#items > 0) and best_idx or 0,
+            scroll = init_scroll,
+            empty_text = "No dialogue lines found in the active subtitle track",
+            footer = "Type to search quotes   ·   Enter / Click Jump   ·   Esc Close",
+        })
+    elseif mode == "sleep_timer" then
+        for _, opt in ipairs(d.options or {}) do
+            local key = tostring(opt.key or "")
+            items[#items + 1] = {
+                label = opt.label or key,
+                active = opt.active == true,
+                badge = opt.badge,
+                badge_accent = opt.active == true,
+                run = function()
+                    mp.commandv("script-message-to", "qol", "sleep-timer-set", key)
+                end,
+            }
+        end
+        P.open({
+            mode = "sleep_timer",
+            title = "Sleep Timer",
+            subtitle = (d.status and d.status ~= "") and ("Active: " .. d.status .. "  ·  Fades volume smoothly before pausing") or "Fades volume smoothly over 5s before pausing",
             items = items,
         })
     elseif mode == "shortcuts" then

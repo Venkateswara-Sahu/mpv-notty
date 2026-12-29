@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.0.0"
+local NOTTY_VERSION = "2.1.0"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -69,6 +69,7 @@ local prefs = {
     auto_pause_minimize = true,
     sponsorblock = true,
     auto_find_subs = false,
+    auto_shader = true,
     clip_burn_subs = false,
     discord_rpc = false,
     discord_client_id = "448016723057049601",
@@ -122,9 +123,15 @@ local function save_prefs()
     write_json_file(prefs_path, prefs)
 end
 
--- Initialize live state properties for native Windows 11 menu checkmarks
+-- Initialize live state properties for menus, popovers & HUDs
 mp.set_property("user-data/qol/audio-preset", "default")
 mp.set_property("user-data/qol/shader-mode", "off")
+mp.set_property("user-data/qol/skip-segments", "")
+mp.set_property("user-data/qol/active-skip", "")
+mp.set_property("user-data/qol/speed-hold", "")
+mp.set_property("user-data/qol/sleep-timer", "")
+mp.set_property_bool("user-data/qol/autocrop-active", false)
+mp.set_property_bool("user-data/qol/auto-shader", prefs.auto_shader)
 mp.set_property_bool("user-data/qol/auto-skip-oped", prefs.auto_skip_oped)
 mp.set_property_bool("user-data/qol/auto-pause-minimize", prefs.auto_pause_minimize)
 mp.set_property_bool("user-data/qol/sponsorblock", prefs.sponsorblock)
@@ -705,33 +712,66 @@ do
 end
 
 -- =============================================================================
--- 4. Audio Presets (Default / Night Mode / Clear Voice / Bass Boost)
+-- 4. Audio Presets (Default / Cinema 5.1->2.0 / Headphone Spatial / Night / Dialogue)
 -- =============================================================================
 do
     local audio_presets = {
-        default = { label = "Audio: Default (Flat)", filter = nil },
-        night   = { label = "Audio: Night Mode (Dialogue Boost)", filter = "@qolaudio:lavfi=[dynaudnorm=f=150:g=15:p=0.9:m=10]" },
-        voice   = { label = "Audio: Clear Voice", filter = "@qolaudio:lavfi=[highpass=f=100,equalizer=f=2500:t=q:w=1.2:g=4,dynaudnorm=f=150:g=15:p=0.9:m=6]" },
-        bass    = { label = "Audio: Bass Boost", filter = "@qolaudio:lavfi=[bass=g=5:f=90:w=0.6,alimiter=limit=0.95]" },
+        default = {
+            label = "Audio: Default (Flat)",
+            filter = nil,
+        },
+        downmix = {
+            label = "Audio: Cinema 5.1→2.0 Downmix",
+            filter_fn = function()
+                local ch = mp.get_property_number("audio-params/channel-count", 2) or 2
+                if ch >= 5 then
+                    return "@notty-audio:lavfi=[pan=stereo|FL=0.5*FC+0.707*FL+0.25*LFE+0.5*BL+0.5*SL-0.2*BR-0.2*SR|FR=0.5*FC+0.707*FR+0.25*LFE+0.5*BR+0.5*SR-0.2*BL-0.2*SL]",
+                        "Audio: Cinema 5.1→2.0 Downmix"
+                end
+                return "@notty-audio:lavfi=[equalizer=f=90:t=q:w=0.8:g=2,equalizer=f=3000:t=q:w=1.0:g=1.5,alimiter=limit=0.95]",
+                    "Audio: Cinema Downmix (stereo warmth)"
+            end,
+        },
+        headphone = {
+            label = "Audio: Headphone Spatial",
+            filter = "@notty-audio:lavfi=[pan=stereo|FL=0.82*FL+0.18*FR|FR=0.82*FR+0.18*FL]",
+        },
+        night = {
+            label = "Audio: Night Mode",
+            filter = "@notty-audio:lavfi=[acompressor=threshold=-20dB:ratio=4:attack=15:release=200:makeup=2,dynaudnorm=f=150:g=15:m=6]",
+        },
+        dialogue = {
+            label = "Audio: Dialogue Boost",
+            filter = "@notty-audio:lavfi=[highpass=f=120,equalizer=f=2200:t=q:w=1.2:g=4.5,acompressor=threshold=-18dB:ratio=2.5:attack=10:release=120]",
+        },
     }
-    local order = { "default", "night", "voice", "bass" }
+    local order = { "default", "downmix", "headphone", "night", "dialogue" }
     local current = "default"
 
     local function set_audio_preset(mode)
-        if not audio_presets[mode] then return end
+        if mode == "voice" then mode = "dialogue" end
+        local p = audio_presets[mode]
+        if not p then return end
+        mp.commandv("af", "remove", "@notty-audio")
         mp.commandv("af", "remove", "@qolaudio")
-        if audio_presets[mode].filter then
-            mp.commandv("af", "add", audio_presets[mode].filter)
+        local filt, lbl = p.filter, p.label
+        if p.filter_fn then
+            filt, lbl = p.filter_fn()
+        end
+        if filt then
+            mp.commandv("af", "add", filt)
         end
         current = mode
         mp.set_property("user-data/qol/audio-preset", mode)
-        toast(mode == "default" and "info" or "success", "qol-audio", audio_presets[mode].label, 2.2)
+        toast(mode == "default" and "info" or "success", "qol-audio", lbl, 2.2)
     end
 
-    mp.add_key_binding(nil, "audio-default", function() set_audio_preset("default") end)
-    mp.add_key_binding(nil, "audio-night",   function() set_audio_preset("night") end)
-    mp.add_key_binding(nil, "audio-voice",   function() set_audio_preset("voice") end)
-    mp.add_key_binding(nil, "audio-bass",    function() set_audio_preset("bass") end)
+    mp.add_key_binding(nil, "audio-default",   function() set_audio_preset("default") end)
+    mp.add_key_binding(nil, "audio-downmix",   function() set_audio_preset("downmix") end)
+    mp.add_key_binding(nil, "audio-headphone", function() set_audio_preset("headphone") end)
+    mp.add_key_binding(nil, "audio-night",     function() set_audio_preset("night") end)
+    mp.add_key_binding(nil, "audio-dialogue",  function() set_audio_preset("dialogue") end)
+    mp.add_key_binding(nil, "audio-voice",     function() set_audio_preset("dialogue") end)
     mp.add_key_binding(nil, "audio-cycle", function()
         for i, m in ipairs(order) do
             if m == current then
@@ -739,12 +779,12 @@ do
                 return
             end
         end
-        set_audio_preset("night")
+        set_audio_preset("downmix")
     end)
 end
 
 -- =============================================================================
--- 5. Anime4K Fast Shader Presets (+ 4K auto-sync), Debanding & Picture Controls
+-- 5. Anime4K Fast Shader Presets (+ Auto-Detect Anime & 4K auto-sync), Debanding & Picture Controls
 -- =============================================================================
 do
     local shader_sep = is_windows and ";" or ":"
@@ -773,23 +813,143 @@ do
         },
     }
 
-    local function set_shader_mode(mode)
+    local auto_shader_applied = false
+    local auto_shader_timer = nil
+
+    local function shaders_installed()
+        local p = mp.command_native({ "expand-path", "~~/shaders/Anime4K_Restore_CNN_M.glsl" })
+        return p ~= nil and utils.file_info(p) ~= nil
+    end
+
+    local function set_shader_mode(mode, is_auto)
         if mode == "off" then
             mp.commandv("no-osd", "change-list", "glsl-shaders", "clr", "")
             mp.set_property("user-data/qol/shader-mode", "off")
-            toast("info", "qol-shader", "Anime4K Shaders: OFF (Default)", 2.2)
+            if not is_auto then
+                auto_shader_applied = false
+                toast("info", "qol-shader", "Anime4K Shaders: OFF (Default)", 2.2)
+            else
+                auto_shader_applied = false
+            end
         elseif shader_presets[mode] then
-            local w = mp.get_property_number("width", 0)
-            local h = mp.get_property_number("height", 0)
+            local w = mp.get_property_number("width", 0) or 0
+            local h = mp.get_property_number("height", 0) or 0
             if w >= 2560 or h >= 1440 then
-                toast("warn", "qol-shader", "Skipped Anime4K on 1440p/4K video to keep playback smooth", 3.0)
+                if not is_auto then
+                    toast("warn", "qol-shader", "Skipped Anime4K on 1440p/4K video to keep playback smooth", 3.0)
+                end
                 return
             end
             mp.commandv("no-osd", "change-list", "glsl-shaders", "set", shader_presets[mode].list)
             mp.set_property("user-data/qol/shader-mode", mode)
-            toast("success", "qol-shader", shader_presets[mode].label, 2.2)
+            if is_auto then
+                auto_shader_applied = true
+                toast("success", "qol-shader", "Auto-Shader: Anime4K Crisp (Anime detected)", 2.6)
+            else
+                auto_shader_applied = false
+                toast("success", "qol-shader", shader_presets[mode].label, 2.2)
+            end
         end
     end
+
+    local ANIME_GROUPS = {
+        "subsplease", "erai-raws", "judas", "ember", "asw", "gjm", "mtbb",
+        "beatrice-raws", "vodes", "yameii", "varyg", "horriblesubs",
+        "commie", "coalgirls", "anime time", "kamigami", "reinforce",
+    }
+
+    local function compute_anime_score()
+        local raw_path = mp.get_property("path") or ""
+        if raw_path == "" or raw_path:match("^[%a%+%-%.]+://") then return 0 end
+        local fname = (mp.get_property("filename") or ""):lower()
+        local full_low = (normalize_path(raw_path) or raw_path):lower():gsub("\\", "/")
+        local score = 0
+
+        -- 1. Path / parent folder anime keywords
+        for _, kw in ipairs({ "/anime/", "/donghua/", "/ova/", "/fansub", "nyaa", "crunchyroll", "hidive" }) do
+            if full_low:find(kw, 1, true) then
+                score = score + 2
+                break
+            end
+        end
+
+        -- 2. Leading fansub bracket tag + episode marker
+        if fname:match("^%[[^%]]+%]") and (fname:find(" %- %d%d") or fname:find("s%d%de%d%d") or fname:find("%f[%a]ova%f[%A]") or fname:find("%f[%a]ep%s*%d")) then
+            score = score + 2
+        end
+
+        -- 3. Known anime fansub / encode groups
+        for _, grp in ipairs(ANIME_GROUPS) do
+            if fname:find(grp, 1, true) then
+                score = score + 3
+                break
+            end
+        end
+
+        -- 4. Track & attachment signals (ASS/SSA subs + CJK audio + font attachments)
+        local tracks = mp.get_property_native("track-list") or {}
+        local has_ass, has_cjk_audio = false, false
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" and not t.external then
+                local c = tostring(t.codec or ""):lower()
+                if c == "ass" or c == "ssa" then has_ass = true end
+            elseif t.type == "audio" then
+                local l = tostring(t.lang or ""):lower()
+                if l == "jpn" or l == "ja" or l == "zho" or l == "chi" or l == "kor" or l == "ko" then
+                    has_cjk_audio = true
+                end
+            end
+        end
+        if has_ass then score = score + 1 end
+        if has_cjk_audio then score = score + 1 end
+        if has_ass and has_cjk_audio then score = score + 1 end
+
+        -- 5. OP / ED chapters present
+        local chs = mp.get_property_native("chapter-list") or {}
+        for _, ch in ipairs(chs) do
+            local ct = tostring(ch.title or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+            if ct == "op" or ct == "ed" or ct == "opening" or ct == "ending" or ct:match("^op%s*%d*$") or ct:match("^ed%s*%d*$") then
+                score = score + 1
+                break
+            end
+        end
+
+        return score
+    end
+
+    local function evaluate_auto_shader()
+        if mp.get_property_bool("idle-active", true) then return end
+        if not prefs.auto_shader or not shaders_installed() then return end
+        local w = mp.get_property_number("width", 0) or 0
+        local h = mp.get_property_number("height", 0) or 0
+        if w >= 2560 or h >= 1440 then
+            if auto_shader_applied then set_shader_mode("off", true) end
+            return
+        end
+        local score = compute_anime_score()
+        if score >= 3 then
+            local cur = mp.get_property_native("user-data/qol/shader-mode") or "off"
+            if cur == "off" then
+                set_shader_mode("crisp", true)
+            end
+        else
+            if auto_shader_applied then
+                set_shader_mode("off", true)
+            end
+        end
+    end
+
+    mp.register_event("file-loaded", function()
+        if auto_shader_timer then auto_shader_timer:kill(); auto_shader_timer = nil end
+        if not prefs.auto_shader then return end
+        local expected = mp.get_property("path") or ""
+        auto_shader_timer = mp.add_timeout(0.28, function()
+            auto_shader_timer = nil
+            if (mp.get_property("path") or "") == expected then
+                evaluate_auto_shader()
+            end
+        end)
+    end)
 
     -- Keep menu state synced if [4K-Safe] auto-profile clears or restores glsl-shaders
     mp.observe_property("glsl-shaders", "native", function(_, list)
@@ -805,9 +965,21 @@ do
         end
     end)
 
-    mp.add_key_binding(nil, "shader-crisp", function() set_shader_mode("crisp") end)
-    mp.add_key_binding(nil, "shader-soft",  function() set_shader_mode("soft") end)
-    mp.add_key_binding(nil, "shader-off",   function() set_shader_mode("off") end)
+    mp.add_key_binding(nil, "shader-crisp", function() set_shader_mode("crisp", false) end)
+    mp.add_key_binding(nil, "shader-soft",  function() set_shader_mode("soft", false) end)
+    mp.add_key_binding(nil, "shader-off",   function() set_shader_mode("off", false) end)
+    mp.add_key_binding(nil, "toggle-auto-shader", function()
+        prefs.auto_shader = not prefs.auto_shader
+        save_prefs()
+        mp.set_property_bool("user-data/qol/auto-shader", prefs.auto_shader)
+        toast(prefs.auto_shader and "success" or "info", "qol-shader",
+            "Auto-Detect Anime Shaders: " .. (prefs.auto_shader and "ON" or "OFF"), 2.4)
+        if prefs.auto_shader then
+            evaluate_auto_shader()
+        elseif auto_shader_applied then
+            set_shader_mode("off", true)
+        end
+    end)
 
     mp.add_key_binding(nil, "deband", function()
         mp.commandv("no-osd", "cycle", "deband")
@@ -840,38 +1012,162 @@ do
 end
 
 -- =============================================================================
--- 6. Smart Anime OP/ED Skip (+85s hotkey & optional Auto-Skip OP/ED chapters)
+-- 6. Interactive Skip Intro / Credits + OP/ED Seekbar Bands + Smart 'k'
 -- =============================================================================
 do
+    local skip_segments = {}
     local skipped_chapters = {}
+    local dismissed_keys = {}
+    local active_skip = nil
+    local last_active_key = ""
 
-    local function is_oped_title(title)
-        if not title or title == "" then return false end
+    local function classify_chapter(title)
+        if not title or title == "" then return nil, nil, false end
+        if title:find("%[SponsorBlock%]") then return nil, nil, false end
         local t = title:lower():gsub("^%s+", ""):gsub("%s+$", "")
-        if t == "op" or t == "ed" or t == "opening" or t == "ending" or t == "intro" or t == "outro" or t == "credits" then
-            return true
+        if t == "op" or t == "opening" or t == "intro" or t == "title sequence" or t == "opening credits"
+            or t:match("^op%s*%d*$") or t:match("^opening%s") or t:find("opening%s+theme")
+            or title:find("オープニング", 1, true) then
+            local exact = (t == "op" or t == "opening" or t == "intro" or t == "title sequence" or t:match("^op%s*%d*$") ~= nil)
+            return "intro", "Skip Intro", exact
         end
-        if t:match("^op%s*%d*$") or t:match("^ed%s*%d*$") then return true end
-        if t:match("^opening%s") or t:match("^ending%s") or t:match("opening%s+theme") or t:match("ending%s+theme") then
-            return true
+        if t == "ed" or t == "ending" or t == "credits" or t == "end credits" or t == "outro"
+            or t:match("^ed%s*%d*$") or t:match("^ending%s") or t:find("ending%s+theme")
+            or title:find("エンディング", 1, true) then
+            local exact = (t == "ed" or t == "ending" or t == "credits" or t == "end credits" or t == "outro" or t:match("^ed%s*%d*$") ~= nil)
+            return "credits", "Skip Credits", exact
         end
-        if title:find("オープニング", 1, true) or title:find("エンディング", 1, true) then
-            return true
+        if t == "recap" or t:match("^recap%s") or t:find("previously on", 1, true) then
+            return "recap", "Skip Recap", true
         end
-        return false
+        if t == "preview" or t:match("^preview%s") or t:find("next episode", 1, true)
+            or t:find("next time", 1, true) or title:find("予告", 1, true) then
+            return "preview", "Skip Preview", true
+        end
+        return nil, nil, false
     end
 
-    mp.register_event("file-loaded", function() skipped_chapters = {} end)
+    local function seg_key(seg)
+        return seg and string.format("%s:%.1f", seg.kind or "", seg.start or 0) or ""
+    end
+
+    local function publish_active_skip(seg)
+        local key = seg_key(seg)
+        if key == last_active_key then return end
+        last_active_key = key
+        active_skip = seg
+        if seg then
+            mp.set_property("user-data/qol/active-skip", utils.format_json(seg) or "")
+        else
+            mp.set_property("user-data/qol/active-skip", "")
+        end
+    end
+
+    local function rebuild_skip_segments()
+        skip_segments = {}
+        local chapters = mp.get_property_native("chapter-list") or {}
+        local dur = mp.get_property_number("duration", 0) or 0
+        for i, ch in ipairs(chapters) do
+            local kind, label, exact = classify_chapter(ch.title)
+            if kind then
+                local s = tonumber(ch.time) or 0
+                local next_ch = chapters[i + 1]
+                local e = next_ch and (tonumber(next_ch.time) or dur) or dur
+                local len = e - s
+                local valid = (len >= 5 and len <= 240) or (exact and len >= 3 and len <= 300)
+                if valid and e > s then
+                    skip_segments[#skip_segments + 1] = {
+                        start = s,
+                        stop = e,
+                        kind = kind,
+                        label = label,
+                    }
+                end
+            end
+        end
+        if #skip_segments > 0 then
+            mp.set_property("user-data/qol/skip-segments", utils.format_json(skip_segments) or "")
+        else
+            mp.set_property("user-data/qol/skip-segments", "")
+        end
+        publish_active_skip(nil)
+    end
+
+    local function update_active_skip(pos)
+        if not pos or #skip_segments == 0 or mp.get_property_bool("idle-active", true) then
+            publish_active_skip(nil)
+            return
+        end
+        for _, seg in ipairs(skip_segments) do
+            if pos >= seg.start and pos < (seg.stop - 0.5) then
+                local k = seg_key(seg)
+                if not dismissed_keys[k] then
+                    publish_active_skip(seg)
+                else
+                    publish_active_skip(nil)
+                end
+                return
+            end
+        end
+        publish_active_skip(nil)
+    end
+
+    local function perform_skip(seg)
+        if not seg then return false end
+        local dur = mp.get_property_number("duration", 0) or 0
+        dismissed_keys[seg_key(seg)] = true
+        publish_active_skip(nil)
+        if dur > 0 and seg.stop >= (dur - 0.5) then
+            mp.commandv("playlist-next", "weak")
+        else
+            mp.commandv("seek", seg.stop, "absolute", "exact")
+        end
+        local name = (seg.label or "Segment"):gsub("^Skip%s+", "")
+        toast("info", "qol-skip", "Skipped " .. name .. " (Ctrl+Z to undo)", 2.4)
+        return true
+    end
+
+    mp.register_event("file-loaded", function()
+        skipped_chapters = {}
+        dismissed_keys = {}
+        rebuild_skip_segments()
+        update_active_skip(mp.get_property_number("time-pos", 0))
+    end)
+    mp.register_event("end-file", function()
+        skip_segments = {}
+        dismissed_keys = {}
+        mp.set_property("user-data/qol/skip-segments", "")
+        publish_active_skip(nil)
+    end)
+
+    mp.observe_property("chapter-list", "native", function()
+        rebuild_skip_segments()
+        update_active_skip(mp.get_property_number("time-pos", 0))
+    end)
+
+    mp.observe_property("duration", "number", function(_, d)
+        if d and d > 0 and #skip_segments == 0 then
+            rebuild_skip_segments()
+            update_active_skip(mp.get_property_number("time-pos", 0))
+        end
+    end)
+
+    mp.observe_property("time-pos", "number", function(_, pos)
+        update_active_skip(pos)
+    end)
 
     mp.observe_property("chapter", "number", function(_, idx)
+        update_active_skip(mp.get_property_number("time-pos", 0))
         if not prefs.auto_skip_oped or idx == nil or idx < 0 then return end
         if skipped_chapters[idx] then return end
         local chapters = mp.get_property_native("chapter-list") or {}
         local ch = chapters[idx + 1]
-        if not ch or not is_oped_title(ch.title) then return end
+        if not ch then return end
+        local kind = classify_chapter(ch.title)
+        if kind ~= "intro" and kind ~= "credits" then return end
 
         local next_ch = chapters[idx + 2]
-        local dur = mp.get_property_number("duration", 0)
+        local dur = mp.get_property_number("duration", 0) or 0
         local target = next_ch and next_ch.time or dur
         local seg_len = target - (ch.time or 0)
 
@@ -887,8 +1183,28 @@ do
         end
     end)
 
+    mp.register_script_message("skip-active-segment", function()
+        if active_skip then perform_skip(active_skip) end
+    end)
+
+    mp.register_script_message("dismiss-active-skip", function()
+        if active_skip then
+            dismissed_keys[seg_key(active_skip)] = true
+            publish_active_skip(nil)
+        end
+    end)
+
     mp.add_key_binding(nil, "skip-op", function()
         if mp.get_property_bool("idle-active", true) then return end
+        if active_skip and perform_skip(active_skip) then return end
+        -- Also check if cursor is inside a dismissed skip segment when pressing 'k' explicitly
+        local pos = mp.get_property_number("time-pos", 0) or 0
+        for _, seg in ipairs(skip_segments) do
+            if pos >= seg.start and pos < (seg.stop - 0.5) then
+                perform_skip(seg)
+                return
+            end
+        end
         mp.commandv("seek", 85, "relative", "exact")
         toast("info", "qol-skip", "Skipped +85s (Ctrl+Z to undo)", 2.2)
     end)
@@ -1126,6 +1442,7 @@ do
         local sub_vf, sub_kind = build_sub_burn_filter(src)
         local sub_offset = string.format("%.3f", a - (mp.get_property_number("sub-delay", 0) or 0))
         local burn_prefix = sub_vf and ("setpts=PTS+(" .. sub_offset .. ")/TB," .. sub_vf .. ",setpts=PTS-STARTPTS") or nil
+        local is_lossless = (kind == "mp4" and not burn_prefix)
         local args
         if kind == "gif" then
             if (b - a) > 20 then
@@ -1134,16 +1451,19 @@ do
             end
             local gif_vf = "fps=15,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse"
             args = {
-                "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src,
+                "ffmpeg", "-y", "-nostdin", "-ss", start_s, "-t", duration, "-i", src,
                 "-vf", burn_prefix and (burn_prefix .. "," .. gif_vf) or gif_vf,
                 "-loop", "0", out_file,
             }
+        elseif is_lossless then
+            -- Fast lossless stream-copy (<1s, zero quality loss) when Burn Subtitles is OFF
+            args = {
+                "ffmpeg", "-y", "-nostdin", "-ss", start_s, "-i", src, "-t", duration,
+                "-map", "0:v:0", "-map", "0:a?", "-c", "copy",
+                "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", out_file,
+            }
         else
-            args = { "ffmpeg", "-y", "-ss", start_s, "-t", duration, "-i", src }
-            if burn_prefix then
-                args[#args + 1] = "-vf"
-                args[#args + 1] = burn_prefix
-            end
+            args = { "ffmpeg", "-y", "-nostdin", "-ss", start_s, "-t", duration, "-i", src, "-vf", burn_prefix }
             for _, a_opt in ipairs({
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out_file,
@@ -1152,7 +1472,7 @@ do
             end
         end
 
-        local sub_note = sub_vf and " + subs" or (sub_kind == "bitmap" and " (bitmap subs skipped)" or "")
+        local sub_note = sub_vf and " + subs" or (is_lossless and ", lossless" or (sub_kind == "bitmap" and " (bitmap subs skipped)" or ""))
         toast("info", "qol-clip", "Exporting " .. kind:upper() .. " clip (" .. fmt_time(b - a) .. sub_note .. ")...", 6.0)
         mp.command_native_async({
             name = "subprocess",
@@ -1163,7 +1483,10 @@ do
         }, function(ok, res)
             if ok and res and res.status == 0 then
                 local label = rel ~= "" and ("mpv Clips" .. path_sep .. (is_windows and rel:gsub("/", "\\") or rel)) or "mpv Clips"
-                toast("success", "qol-clip", kind:upper() .. " clip saved to " .. short_text(label, 46), 3.5)
+                local saved_msg = is_lossless
+                    and ("Clip saved (lossless): " .. short_text(label, 42))
+                    or (kind:upper() .. " clip saved to " .. short_text(label, 46))
+                toast("success", "qol-clip", saved_msg, 3.5)
             elseif not ok or (res and res.error_string == "init") then
                 local hint = is_windows
                     and "FFmpeg not found — install via: winget install Gyan.FFmpeg"
@@ -2105,6 +2428,67 @@ do
         return score
     end
 
+    -- Pure Lua ZIP central-directory inspector (zero subprocess overhead, cross-platform)
+    local function u16le_at(s, i)
+        local b1, b2 = s:byte(i, i + 1)
+        return (b1 or 0) + (b2 or 0) * 256
+    end
+    local function u32le_at(s, i)
+        local b1, b2, b3, b4 = s:byte(i, i + 3)
+        return (b1 or 0) + (b2 or 0) * 256 + (b3 or 0) * 65536 + (b4 or 0) * 16777216
+    end
+
+    local function list_zip_sub_entries(zip_path)
+        local f = io.open(zip_path, "rb")
+        if not f then return nil end
+        local sz = f:seek("end")
+        if not sz or sz < 22 then f:close(); return nil end
+        local tail_len = math.min(sz, 65557)
+        f:seek("set", sz - tail_len)
+        local tail = f:read(tail_len) or ""
+        local eocd = nil
+        for i = #tail - 21, 1, -1 do
+            if tail:byte(i) == 0x50 and tail:byte(i + 1) == 0x4B and tail:byte(i + 2) == 0x05 and tail:byte(i + 3) == 0x06 then
+                eocd = i
+                break
+            end
+        end
+        if not eocd then f:close(); return nil end
+        local cd_size = u32le_at(tail, eocd + 12)
+        local cd_off = u32le_at(tail, eocd + 16)
+        if cd_size <= 0 or cd_size > 2 * 1024 * 1024 or cd_off + cd_size > sz then
+            f:close(); return nil
+        end
+        f:seek("set", cd_off)
+        local cd = f:read(cd_size) or ""
+        f:close()
+
+        local entries = {}
+        local pos = 1
+        while pos + 45 <= #cd do
+            if cd:byte(pos) ~= 0x50 or cd:byte(pos + 1) ~= 0x4B or cd:byte(pos + 2) ~= 0x01 or cd:byte(pos + 3) ~= 0x02 then
+                break
+            end
+            local uncomp_sz = u32le_at(cd, pos + 24)
+            local name_len = u16le_at(cd, pos + 28)
+            local extra_len = u16le_at(cd, pos + 30)
+            local cmt_len = u16le_at(cd, pos + 32)
+            local name = cd:sub(pos + 46, pos + 45 + name_len)
+            pos = pos + 46 + name_len + extra_len + cmt_len
+            if name ~= "" and name:sub(-1) ~= "/" and not name:find("__MACOSX/", 1, true) then
+                local ext = (name:match("%.([^%.]+)$") or ""):lower()
+                if local_sub_exts[ext] then
+                    entries[#entries + 1] = {
+                        entry = name,
+                        base = name:match("([^/\\]+)$") or name,
+                        size = uncomp_sz,
+                    }
+                end
+            end
+        end
+        return entries
+    end
+
     local function collect_subs_in_dir(dir_path, out, seen)
         local files = utils.readdir(dir_path, "files")
         if not files then return end
@@ -2117,6 +2501,20 @@ do
                     seen[key] = true
                     local info = utils.file_info(full)
                     out[#out + 1] = { path = full, name = f, size = info and info.size or 0 }
+                end
+            elseif ext == "zip" then
+                local zfull = native_path(utils.join_path(dir_path, f))
+                local ok_z, zentries = pcall(list_zip_sub_entries, zfull)
+                if ok_z and type(zentries) == "table" then
+                    local zurl_path = zfull:gsub("\\", "/")
+                    for _, ze in ipairs(zentries) do
+                        local apath = "archive://" .. zurl_path .. "|" .. ze.entry
+                        local key = path_key(apath)
+                        if not seen[key] then
+                            seen[key] = true
+                            out[#out + 1] = { path = apath, name = ze.base, size = ze.size or 0, is_archive = true }
+                        end
+                    end
                 end
             end
         end
@@ -2185,13 +2583,17 @@ do
         end)
 
         -- Load best local match as selected, and up to 4 additional tracks as available in CC menu
-        mp.commandv("sub-add", candidates[1].path, "select")
-        local extra_limit = math.min(#candidates, 5)
-        for i = 2, extra_limit do
-            mp.commandv("sub-add", candidates[i].path, "auto")
+        local loaded_ok = false
+        for i, c in ipairs(candidates) do
+            local ok_add = pcall(mp.commandv, "sub-add", c.path, loaded_ok and "auto" or "select")
+            if ok_add and not loaded_ok and has_any_subtitle() then
+                loaded_ok = true
+                local src_tag = c.is_archive and " (archive)" or ""
+                toast("success", "qol-subdl", "Loaded local subtitle" .. src_tag .. ": " .. short_filename(c.name, 40), 3.0)
+            end
+            if i >= 5 then break end
         end
-        toast("success", "qol-subdl", "Loaded local subtitle: " .. short_filename(candidates[1].name, 42), 3.0)
-        return true
+        return loaded_ok
     end
 
     local function run_online_auto_find(vid, force_recheck)
@@ -2228,13 +2630,89 @@ do
         end, true)
     end
 
+    -- Smart Subtitle Track Auto-Selection: rescues Signs & Songs / Forced / Commentary traps
+    local smart_sub_checked = {}
+
+    local function norm_sub_lang(lang)
+        local l = tostring(lang or ""):lower():gsub("_", "-")
+        local m = {
+            eng = "en", jpn = "ja", spa = "es", fre = "fr", fra = "fr", ger = "de", deu = "de",
+            por = "pt", pob = "pt", ita = "it", rus = "ru", kor = "ko", chi = "zh", zho = "zh",
+            ara = "ar", hin = "hi", pol = "pl", dut = "nl", nld = "nl", swe = "sv",
+        }
+        return m[l] or m[l:match("^([^%-]+)")] or l:match("^([^%-]+)") or l
+    end
+
+    local function score_embedded_sub(t)
+        local title = tostring(t.title or ""):lower()
+        local codec = tostring(t.codec or ""):lower()
+        local score = 0
+        if t.forced then score = score - 100 end
+        if token_match(title, "forced") then score = score - 100 end
+        if token_match(title, "signs") or title:find("signs%s*[&/+]%s*songs") then score = score - 80 end
+        if token_match(title, "songs") or token_match(title, "lyric") or token_match(title, "lyrics") or token_match(title, "karaoke") then score = score - 65 end
+        if token_match(title, "commentary") or token_match(title, "trivia") or token_match(title, "notes") then score = score - 110 end
+        if token_match(title, "sdh") or title:find("hearing impaired", 1, true) then score = score - 15 end
+        if token_match(title, "cc") then score = score - 10 end
+        if token_match(title, "full") or token_match(title, "dialogue") or token_match(title, "dialog") then score = score + 35 end
+        if token_match(title, "english") or token_match(title, "default") then score = score + 12 end
+        if t.default then score = score + 8 end
+        if codec == "ass" or codec == "ssa" then score = score + 6 end
+        return score
+    end
+
+    local function smart_select_embedded_sub(vid)
+        if not vid or smart_sub_checked[vid] then return end
+        smart_sub_checked[vid] = true
+        -- Respect watch-later / explicit sid=no or already-restored external subs
+        local sid_raw = mp.get_property("sid", "no")
+        if not sid_raw or sid_raw == "no" or sid_raw == "false" or sid_raw == "" then return end
+        local tracks = mp.get_property_native("track-list") or {}
+        local cur_sub = nil
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" and t.selected then
+                cur_sub = t
+                break
+            end
+        end
+        if not cur_sub or cur_sub.external then return end
+        local cur_score = score_embedded_sub(cur_sub)
+        if cur_score >= 0 then return end
+
+        local cur_lang = norm_sub_lang(cur_sub.lang)
+        local best, best_score = cur_sub, cur_score
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" and not t.external and t.id ~= cur_sub.id then
+                local tl = norm_sub_lang(t.lang)
+                if cur_lang == "" or tl == cur_lang then
+                    local sc = score_embedded_sub(t)
+                    if sc > best_score then
+                        best, best_score = t, sc
+                    end
+                end
+            end
+        end
+        if best and best.id ~= cur_sub.id and best_score >= 0 and best_score >= cur_score + 20 then
+            mp.set_property_number("sid", best.id)
+            local lbl = (best.title and best.title ~= "") and best.title or (best.lang or ("Track " .. tostring(best.id)))
+            toast("info", "qol-sub", "Smart Sub: " .. short_text(lbl, 44), 2.5)
+        end
+    end
+
     mp.register_event("file-loaded", function()
         local raw = mp.get_property("path") or ""
         if raw == "" or raw:match("^[%a%+%-%.]+://") then return end
         local vid = normalize_path(raw)
         if not vid then return end
 
-        -- Step 1 (0.4s): Check local torrent Subs/ folders offline (works even when auto_find_subs is OFF)
+        -- Step 0 (0.15s): Rescue embedded Signs & Songs / Forced trap tracks
+        mp.add_timeout(0.15, function()
+            if normalize_path(mp.get_property("path") or "") == vid then
+                smart_select_embedded_sub(vid)
+            end
+        end)
+
+        -- Step 1 (0.4s): Check local torrent Subs/ folders & .zip archives offline
         mp.add_timeout(0.4, function()
             local cur = normalize_path(mp.get_property("path") or "")
             if cur ~= vid or has_any_subtitle() then return end
@@ -2349,22 +2827,24 @@ end
 do
     local shortcuts_pairs = {
         { key = "Ctrl+K",          desc = "Command Palette (Fuzzy-Search Everything)" },
-        { key = "Space",           desc = "Play / Pause" },
+        { key = "Space",           desc = "Tap: Play / Pause   ·   Hold: 2.0× Speed" },
         { key = "f / Dbl-Click",   desc = "Toggle Fullscreen" },
         { key = "Right-Click",     desc = is_windows and "Native Windows 11 Menu" or "ModernX Menu (☰)" },
         { key = "Ctrl+O",          desc = "Open Video File" },
         { key = "Ctrl+V",          desc = "Open YouTube / Web URL from Clipboard" },
         { key = "Alt+Q",           desc = "Switch YouTube / Web Stream Quality" },
+        { key = "Alt+C",           desc = "Autocrop Black Bars (Letterbox / Ultrawide)" },
         { key = "Shift+P",         desc = "Browse Folders & Pick Video" },
         { key = "h",               desc = "Recently Watched History" },
         { key = "← / →",           desc = "Seek ±5s  (hold Shift for ±30s)" },
         { key = "Ctrl+Z / Ctrl+Y", desc = "Undo / Redo Accidental Seek" },
-        { key = "k",               desc = "Skip Anime Intro (+85s)" },
+        { key = "k",               desc = "Skip Intro / Credits (or +85s fallback)" },
+        { key = "Ctrl+F",          desc = "Search Subtitle Dialogue & Jump to Quote" },
         { key = "Ctrl+Shift+S",    desc = "Search & Download Subtitles Online" },
         { key = "Ctrl+Shift+O",    desc = "Load External Subtitle File" },
         { key = "v / z / x / Z",   desc = "Toggle Subs / Sync ±0.1s (Alt+z/x ±1s) / Reset" },
         { key = "Shift+G / F",     desc = "Bigger / Smaller Subtitles" },
-        { key = "n",               desc = "Cycle Audio Presets (Night / Voice / Bass)" },
+        { key = "n",               desc = "Cycle Audio Presets (Downmix / Spatial / Night / Dialogue)" },
         { key = "Ctrl+1 / 2 / 0",  desc = "Anime4K Crisp / Soft / Off" },
         { key = "d",               desc = "Toggle Debanding (Fix Color Banding)" },
         { key = "b / Shift+B",     desc = "Save Scene Bookmark / Jump to Bookmark" },
@@ -3000,4 +3480,496 @@ do
             toast("info", "qol-rpc", "Discord Rich Presence: OFF", 2.2)
         end
     end)
+end
+
+-- =============================================================================
+-- 18. Searchable Subtitle Dialogue Seeker (Ctrl+F)
+-- =============================================================================
+do
+    local dialogue_cache = {}
+    local indexing = false
+    local MAX_CUES = 4000
+    local bitmap_codecs = {
+        hdmv_pgs_subtitle = true, dvd_subtitle = true, dvb_subtitle = true, xsub = true,
+    }
+
+    local function clean_sub_text(s)
+        if not s then return "" end
+        -- Skip ASS vector drawing commands like {\p1}m 0 0 ...
+        if s:find("\\p[1-9]") then return "" end
+        s = s:gsub("{[^}]*}", "")
+        s = s:gsub("<[^>]+>", "")
+        s = s:gsub("\\[Nn]", " "):gsub("\\h", " ")
+        s = s:gsub("[\r\n]+", " "):gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+        return s
+    end
+
+    local function parse_ts(h, m, s, ms)
+        return (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + (tonumber(s) or 0) + (tonumber(ms) or 0) / 1000
+    end
+
+    local function parse_srt_vtt(raw)
+        local lines = {}
+        local text = (raw or ""):gsub("^\239\187\191", ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+        local last_txt, last_t = nil, -99
+        for block in (text .. "\n\n"):gmatch("(.-)\n\n+") do
+            local h, m, s, ms = block:match("(%d+):(%d%d):(%d%d)[,%.,](%d%d%d)%s*%-%->")
+            local start_t = nil
+            if h then
+                start_t = parse_ts(h, m, s, ms)
+            else
+                local m2, s2, ms2 = block:match("(%d%d):(%d%d)[,%.,](%d%d%d)%s*%-%->")
+                if m2 then start_t = parse_ts(0, m2, s2, ms2) end
+            end
+            if start_t then
+                local body = block:gsub("^.-%-%->[^\n]*\n?", "")
+                local cleaned = clean_sub_text(body)
+                if cleaned ~= "" and not (cleaned == last_txt and math.abs(start_t - last_t) < 0.25) then
+                    lines[#lines + 1] = { t = start_t, text = cleaned }
+                    last_txt, last_t = cleaned, start_t
+                    if #lines >= MAX_CUES then break end
+                end
+            end
+        end
+        return lines
+    end
+
+    local function parse_ass(raw)
+        local lines = {}
+        local text = (raw or ""):gsub("^\239\187\191", ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+        local last_txt, last_t = nil, -99
+        for line in text:gmatch("[^\n]+") do
+            local payload = line:match("^Dialogue:%s*(.+)$")
+            if payload then
+                -- Standard ASS: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text (10 fields)
+                local fields = {}
+                local pos = 1
+                for _ = 1, 9 do
+                    local c = payload:find(",", pos, true)
+                    if not c then break end
+                    fields[#fields + 1] = payload:sub(pos, c - 1)
+                    pos = c + 1
+                end
+                if #fields == 9 then
+                    local h, m, s, cs = fields[2]:match("(%d+):(%d%d):(%d%d)%.(%d%d)")
+                    if h then
+                        local start_t = (tonumber(h) or 0) * 3600 + (tonumber(m) or 0) * 60 + (tonumber(s) or 0) + (tonumber(cs) or 0) / 100
+                        local cleaned = clean_sub_text(payload:sub(pos))
+                        if cleaned ~= "" and not (cleaned == last_txt and math.abs(start_t - last_t) < 0.25) then
+                            lines[#lines + 1] = { t = start_t, text = cleaned }
+                            last_txt, last_t = cleaned, start_t
+                            if #lines >= MAX_CUES then break end
+                        end
+                    end
+                end
+            end
+        end
+        table.sort(lines, function(a, b) return a.t < b.t end)
+        return lines
+    end
+
+    local function parse_subtitle_file(path)
+        local f = io.open(path, "rb")
+        if not f then return nil end
+        local raw = f:read("*all")
+        f:close()
+        if not raw or raw == "" then return {} end
+        local ext = (path:match("%.([^%.]+)$") or ""):lower()
+        if ext == "ass" or ext == "ssa" or raw:find("\nDialogue:", 1, true) then
+            return parse_ass(raw)
+        end
+        return parse_srt_vtt(raw)
+    end
+
+    local function show_dialogue_picker(lines, sub_title)
+        if not lines or #lines == 0 then
+            toast("warn", "qol-dial", "No searchable dialogue lines found in active subtitle", 2.8)
+            return
+        end
+        local cur_t = mp.get_property_number("time-pos", 0) or 0
+        if mx_picker_ready() and open_mx_picker({
+            mode = "sub_lines",
+            title = (sub_title and sub_title ~= "") and ("Dialogue: " .. short_text(sub_title, 28)) or "Search Dialogue",
+            lines = lines,
+            cur_time = cur_t,
+        }) then
+            return
+        end
+        local items = {}
+        for _, ln in ipairs(lines) do
+            items[#items + 1] = fmt_time(ln.t) .. "  " .. ln.text
+        end
+        mp_input.select({
+            prompt = "Search Dialogue:",
+            items = items,
+            submit = function(idx)
+                local ln = lines[idx]
+                if ln then mp.commandv("seek", math.max(0, ln.t - 0.15), "absolute", "exact") end
+            end,
+        })
+    end
+
+    local function open_dialogue_seeker()
+        if mp.get_property_bool("idle-active", true) then return end
+        if indexing then return end
+        local tracks = mp.get_property_native("track-list") or {}
+        local sel_sub = nil
+        local emb_idx = 0
+        local sel_emb_idx = 0
+        for _, t in ipairs(tracks) do
+            if t.type == "sub" then
+                if t.selected then
+                    sel_sub = t
+                    sel_emb_idx = emb_idx
+                    break
+                end
+                if not t.external then emb_idx = emb_idx + 1 end
+            end
+        end
+        if not sel_sub then
+            toast("warn", "qol-dial", "No active subtitle track to search", 2.6)
+            return
+        end
+        local codec = tostring(sel_sub.codec or ""):lower()
+        if bitmap_codecs[codec] then
+            toast("warn", "qol-dial", "Dialogue search requires text subtitles (SRT/ASS/VTT)", 3.0)
+            return
+        end
+
+        local vid = normalize_path(mp.get_property("path") or "") or ""
+        local cache_key = vid .. "|" .. tostring(sel_sub.id)
+        local sub_title = sel_sub.title or sel_sub.lang or ""
+        if dialogue_cache[cache_key] then
+            show_dialogue_picker(dialogue_cache[cache_key], sub_title)
+            return
+        end
+
+        if sel_sub.external then
+            local ext_p = sel_sub["external-filename"] or ""
+            if ext_p ~= "" and not ext_p:match("^[%a%+%-%.]+://") then
+                local norm = normalize_path(ext_p)
+                if norm and utils.file_info(norm) then
+                    local lines = parse_subtitle_file(norm)
+                    dialogue_cache[cache_key] = lines
+                    show_dialogue_picker(lines, sub_title)
+                    return
+                end
+            end
+            toast("warn", "qol-dial", "Dialogue search requires a local file or embedded subtitle track", 3.0)
+            return
+        end
+
+        if vid == "" or vid:match("^[%a%+%-%.]+://") then
+            toast("warn", "qol-dial", "Dialogue search requires a local video or external subtitle file", 3.0)
+            return
+        end
+
+        -- Embedded text subtitle: extract asynchronously via FFmpeg into temp .srt
+        local tmp_dir = os.getenv("TMPDIR") or os.getenv("TEMP") or "/tmp"
+        local tmp_srt = native_path(utils.join_path(tmp_dir, "mpv_notty_dial_" .. tostring(os.time()) .. "_" .. tostring(sel_sub.id) .. ".srt"))
+        local map_spec = sel_sub["ff-index"] and ("0:" .. tostring(sel_sub["ff-index"])) or ("0:s:" .. tostring(sel_emb_idx))
+        indexing = true
+        toast("info", "qol-dial", "Indexing subtitles...", 8.0, true)
+
+        mp.command_native_async({
+            name = "subprocess",
+            playback_only = true,
+            capture_stdout = true,
+            capture_stderr = true,
+            args = { "ffmpeg", "-y", "-nostdin", "-v", "error", "-i", vid, "-map", map_spec, "-f", "srt", tmp_srt },
+        }, function(ok, res)
+            indexing = false
+            mp.commandv("script-message-to", "modernx", "modernx-toast-clear", "qol-dial")
+            if not ok or (res and res.error_string == "init") then
+                os.remove(tmp_srt)
+                toast("warn", "qol-dial", "FFmpeg required to index embedded subtitles", 3.6, true)
+                return
+            end
+            if not res or res.status ~= 0 or not utils.file_info(tmp_srt) then
+                os.remove(tmp_srt)
+                toast("warn", "qol-dial", "Could not extract embedded subtitle track", 3.0, true)
+                return
+            end
+            local lines = parse_subtitle_file(tmp_srt)
+            os.remove(tmp_srt)
+            dialogue_cache[cache_key] = lines
+            if normalize_path(mp.get_property("path") or "") == vid then
+                show_dialogue_picker(lines, sub_title)
+            end
+        end)
+    end
+
+    mp.register_script_message("sub-dialogue-search", open_dialogue_seeker)
+    mp.add_key_binding(nil, "sub-dialogue-search", open_dialogue_seeker)
+    mp.register_script_message("sub-dialogue-seek", function(t_str)
+        local t = tonumber(t_str)
+        if not t then return end
+        mp.commandv("seek", math.max(0, t - 0.15), "absolute", "exact")
+    end)
+end
+
+-- =============================================================================
+-- 19. Hold Space for 2.0x Speed (Tap = Pause, Hold >= 0.25s = 2x Speed + HUD)
+-- =============================================================================
+do
+    local hold_timer = nil
+    local hold_active = false
+    local pre_hold_speed = nil
+
+    local function cancel_hold(restore)
+        if hold_timer then hold_timer:kill(); hold_timer = nil end
+        if hold_active then
+            hold_active = false
+            if restore and pre_hold_speed then
+                mp.set_property_number("speed", pre_hold_speed)
+            end
+            pre_hold_speed = nil
+            mp.set_property("user-data/qol/speed-hold", "")
+        end
+    end
+
+    mp.add_key_binding(nil, "space-hold-speed", function(ev)
+        if mp.get_property_bool("idle-active", true) then return end
+        local kind = ev and ev.event or "press"
+        if kind == "press" then
+            mp.commandv("cycle", "pause")
+            return
+        end
+        if kind == "down" then
+            if hold_timer then hold_timer:kill() end
+            hold_timer = mp.add_timeout(0.25, function()
+                hold_timer = nil
+                hold_active = true
+                pre_hold_speed = mp.get_property_number("speed", 1.0) or 1.0
+                local target = math.min(4.0, math.max(2.0, pre_hold_speed * 2.0))
+                mp.set_property_number("speed", target)
+                mp.set_property("user-data/qol/speed-hold", string.format("%.1f×", target))
+            end)
+        elseif kind == "up" then
+            if hold_timer then
+                hold_timer:kill()
+                hold_timer = nil
+                mp.commandv("cycle", "pause")
+            elseif hold_active then
+                cancel_hold(true)
+            end
+        end
+    end, { complex = true })
+
+    mp.register_event("end-file", function() cancel_hold(true) end)
+    mp.register_event("shutdown", function() cancel_hold(true) end)
+end
+
+-- =============================================================================
+-- 20. Autocrop Black Bars (Alt+C)
+-- =============================================================================
+do
+    local autocrop_active = false
+    local crop_timer = nil
+
+    local function clear_autocrop()
+        if crop_timer then crop_timer:kill(); crop_timer = nil end
+        mp.commandv("vf", "remove", "@notty-cropdetect")
+        mp.commandv("vf", "remove", "@notty-crop")
+        autocrop_active = false
+        mp.set_property_bool("user-data/qol/autocrop-active", false)
+    end
+
+    local function toggle_autocrop()
+        if mp.get_property_bool("idle-active", true) then return end
+        if autocrop_active or crop_timer then
+            clear_autocrop()
+            toast("info", "qol-crop", "Autocrop: OFF", 2.0)
+            return
+        end
+
+        mp.commandv("vf", "remove", "@notty-crop")
+        mp.commandv("vf", "remove", "@notty-cropdetect")
+        mp.commandv("vf", "add", "@notty-cropdetect:lavfi=[cropdetect=limit=24:round=2:reset=0]")
+
+        local tries = 0
+        local function sample_crop()
+            crop_timer = nil
+            tries = tries + 1
+            local meta = mp.get_property_native("vf-metadata/notty-cropdetect")
+            local w = meta and tonumber(meta["lavfi.cropdetect.w"]) or nil
+            local h = meta and tonumber(meta["lavfi.cropdetect.h"]) or nil
+            local x = meta and tonumber(meta["lavfi.cropdetect.x"]) or nil
+            local y = meta and tonumber(meta["lavfi.cropdetect.y"]) or nil
+            if (not w or not h) and tries < 4 then
+                crop_timer = mp.add_timeout(0.18, sample_crop)
+                return
+            end
+            mp.commandv("vf", "remove", "@notty-cropdetect")
+            local vid_w = mp.get_property_number("video-params/w", 0) or 0
+            local vid_h = mp.get_property_number("video-params/h", 0) or 0
+            if w and h and x and y and w >= 160 and h >= 90
+                and ((vid_w - w) >= 24 or (vid_h - h) >= 24)
+                and (w / h) >= 0.5 and (w / h) <= 4.0 then
+                mp.commandv("vf", "add", string.format("@notty-crop:lavfi=[crop=%d:%d:%d:%d]", w, h, x, y))
+                autocrop_active = true
+                mp.set_property_bool("user-data/qol/autocrop-active", true)
+                toast("success", "qol-crop", string.format("Autocrop: %d×%d", w, h), 2.4)
+            else
+                autocrop_active = false
+                mp.set_property_bool("user-data/qol/autocrop-active", false)
+                toast("info", "qol-crop", "No black bars detected", 2.2)
+            end
+        end
+
+        crop_timer = mp.add_timeout(0.55, sample_crop)
+    end
+
+    mp.register_event("end-file", clear_autocrop)
+    mp.register_script_message("toggle-autocrop", toggle_autocrop)
+    mp.add_key_binding(nil, "toggle-autocrop", toggle_autocrop)
+end
+
+-- =============================================================================
+-- 21. Sleep Timer (End of File / Countdown + 5-Second Smooth Volume Fade-Out)
+-- =============================================================================
+do
+    local sleep_mode = nil -- nil | "eof" | "timer"
+    local sleep_end_time = nil
+    local sleep_tick = nil
+    local fade_timer = nil
+    local fade_orig_vol = nil
+    local fade_active = false
+
+    local function sleep_status_text()
+        if sleep_mode == "eof" then return "End of file" end
+        if sleep_mode == "timer" and sleep_end_time then
+            local left = math.max(0, math.ceil(sleep_end_time - mp.get_time()))
+            if left >= 60 then
+                return string.format("%dm", math.ceil(left / 60))
+            end
+            return string.format("%ds", left)
+        end
+        return ""
+    end
+
+    local function sync_sleep_prop()
+        mp.set_property("user-data/qol/sleep-timer", sleep_status_text())
+    end
+
+    local function cancel_sleep_timer(silent)
+        if sleep_tick then sleep_tick:kill(); sleep_tick = nil end
+        if fade_timer then fade_timer:kill(); fade_timer = nil end
+        if fade_active and fade_orig_vol ~= nil then
+            mp.set_property_number("volume", fade_orig_vol)
+        end
+        fade_active = false
+        fade_orig_vol = nil
+        sleep_mode = nil
+        sleep_end_time = nil
+        sync_sleep_prop()
+        if not silent then
+            toast("info", "qol-sleep", "Sleep Timer cancelled", 2.2)
+        end
+    end
+
+    local function trigger_sleep_fade()
+        if fade_active then return end
+        fade_active = true
+        if sleep_tick then sleep_tick:kill(); sleep_tick = nil end
+        fade_orig_vol = mp.get_property_number("volume", 100) or 100
+        local steps = 20
+        local cur_step = 0
+        fade_timer = mp.add_periodic_timer(0.25, function()
+            cur_step = cur_step + 1
+            if cur_step >= steps then
+                if fade_timer then fade_timer:kill(); fade_timer = nil end
+                mp.set_property_bool("pause", true)
+                local restore_v = fade_orig_vol or 100
+                fade_active = false
+                fade_orig_vol = nil
+                sleep_mode = nil
+                sleep_end_time = nil
+                sync_sleep_prop()
+                mp.set_property_number("volume", restore_v)
+                toast("info", "qol-sleep", "Sleep Timer: Playback paused", 3.0)
+            else
+                local frac = 1 - (cur_step / steps)
+                mp.set_property_number("volume", math.max(0, math.floor(fade_orig_vol * frac + 0.5)))
+            end
+        end)
+    end
+
+    local function set_sleep_timer(key)
+        if key == "cancel" or key == "off" or key == "" then
+            cancel_sleep_timer(false)
+            return
+        end
+        cancel_sleep_timer(true)
+        if key == "eof" then
+            sleep_mode = "eof"
+            sync_sleep_prop()
+            toast("success", "qol-sleep", "Sleep Timer: Pause at end of current file", 2.6)
+            return
+        end
+        local mins = tonumber(key)
+        if not mins or mins <= 0 then return end
+        sleep_mode = "timer"
+        sleep_end_time = mp.get_time() + mins * 60
+        sync_sleep_prop()
+        sleep_tick = mp.add_periodic_timer(1.0, function()
+            if sleep_mode ~= "timer" or not sleep_end_time then
+                if sleep_tick then sleep_tick:kill(); sleep_tick = nil end
+                return
+            end
+            local left = sleep_end_time - mp.get_time()
+            sync_sleep_prop()
+            if left <= 5.0 then
+                trigger_sleep_fade()
+            end
+        end)
+        toast("success", "qol-sleep", string.format("Sleep Timer: %d minutes", mins), 2.6)
+    end
+
+    mp.observe_property("time-remaining", "number", function(_, rem)
+        if sleep_mode == "eof" and not fade_active and rem ~= nil and rem <= 5.5 and rem > 0 then
+            trigger_sleep_fade()
+        end
+    end)
+
+    mp.observe_property("eof-reached", "bool", function(_, reached)
+        if sleep_mode == "eof" and reached then
+            cancel_sleep_timer(true)
+            mp.set_property_bool("pause", true)
+            toast("info", "qol-sleep", "Sleep Timer: Playback paused at end of file", 3.0)
+        end
+    end)
+
+    local function open_sleep_timer_menu()
+        local status = sleep_status_text()
+        local options = {}
+        if status ~= "" then
+            options[#options + 1] = { key = "cancel", label = "Cancel Sleep Timer", badge = status, active = true }
+        end
+        options[#options + 1] = { key = "eof", label = "End of Current File", active = (sleep_mode == "eof") }
+        for _, m in ipairs({ 15, 30, 45, 60 }) do
+            options[#options + 1] = { key = tostring(m), label = string.format("%d Minutes", m) }
+        end
+        if mx_picker_ready() and open_mx_picker({
+            mode = "sleep_timer",
+            status = status,
+            options = options,
+        }) then
+            return
+        end
+        local labels = {}
+        for _, o in ipairs(options) do labels[#labels + 1] = o.label end
+        mp_input.select({
+            prompt = "Sleep Timer:",
+            items = labels,
+            submit = function(idx)
+                if options[idx] then set_sleep_timer(options[idx].key) end
+            end,
+        })
+    end
+
+    mp.register_script_message("sleep-timer-menu", open_sleep_timer_menu)
+    mp.add_key_binding(nil, "sleep-timer-menu", open_sleep_timer_menu)
+    mp.register_script_message("sleep-timer-set", set_sleep_timer)
+    mp.register_event("shutdown", function() cancel_sleep_timer(true) end)
 end

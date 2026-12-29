@@ -2095,6 +2095,11 @@ local function draw_sponsorblock_ranges(element, elem_ass, xp, rh)
     local slider_lo = element.layout.slider
     local elem_geo = element.layout.geometry
 
+    -- mpv-notty: subtle OP/ED/Recap chapter bands on ModernX's seekbar
+    if notty_menu_ext and notty_menu_ext.draw_skip_ranges then
+        notty_menu_ext.draw_skip_ranges(element, elem_ass, get_slider_ele_pos_for)
+    end
+
     -- mpv-notty: native A-B clip range highlight directly on ModernX's seekbar
     local ab_dur = mp.get_property_number("duration", 0)
     if ab_dur and ab_dur > 0 then
@@ -4756,6 +4761,12 @@ function adv_menu_item_state(cmd)
     elseif c == "script-binding qol/toggle-clip-burn-subs" then
         local on = mp.get_property_bool("user-data/qol/clip-burn-subs", false)
         return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-binding qol/toggle-auto-shader" then
+        local on = mp.get_property_bool("user-data/qol/auto-shader", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
+    elseif c == "script-message-to qol toggle-autocrop" or c == "script-binding qol/toggle-autocrop" then
+        local on = mp.get_property_bool("user-data/qol/autocrop-active", false)
+        return { kind = "toggle", on = on, text = on and "ON" or "OFF" }
 
     -- Native mpv toggles
     elseif c == "cycle sub-visibility" or c == "osd-msg cycle sub-visibility" then
@@ -4800,14 +4811,24 @@ function adv_menu_item_state(cmd)
             or math.abs(mp.get_property_number("saturation", 0) or 0) > 0.01
             or math.abs(mp.get_property_number("gamma", 0) or 0) > 0.01
         return { kind = "value", accent = mod, text = mod and "Modified" or "Default" }
+    elseif c == "script-message-to qol sleep-timer-menu" or c == "script-binding qol/sleep-timer-menu" then
+        local st = mp.get_property_native("user-data/qol/sleep-timer") or ""
+        if st ~= "" then
+            return { kind = "value", accent = true, text = st }
+        end
+        return nil
 
     -- Radio choices: Audio Presets, Anime4K Modes, Playback Speed
     elseif c == "script-binding qol/audio-default"
+        or c == "script-binding qol/audio-downmix"
+        or c == "script-binding qol/audio-headphone"
         or c == "script-binding qol/audio-night"
+        or c == "script-binding qol/audio-dialogue"
         or c == "script-binding qol/audio-voice"
         or c == "script-binding qol/audio-bass" then
         local preset = mp.get_property_native("user-data/qol/audio-preset") or "default"
         local target = c:match("qol/audio%-(%w+)$")
+        if target == "voice" then target = "dialogue" end
         return { kind = "radio", active = (preset == target) }
     elseif c == "script-binding qol/shader-off"
         or c == "script-binding qol/shader-crisp"
@@ -4837,7 +4858,7 @@ function adv_menu_group_state(name)
         else return { kind = "group_val", accent = false, text = "Off" } end
     elseif name == "Preset" then
         local p = mp.get_property_native("user-data/qol/audio-preset") or "default"
-        local map = { default = "Flat", night = "Night", voice = "Voice", bass = "Bass" }
+        local map = { default = "Flat", downmix = "Downmix", headphone = "Spatial", night = "Night", dialogue = "Dialogue", voice = "Dialogue", bass = "Bass" }
         return { kind = "group_val", accent = (p ~= "default"), text = map[p] or p }
     elseif name == "Speed" then
         local spd = mp.get_property_number("speed", 1.0) or 1.0
@@ -8685,6 +8706,11 @@ local function enable_osc(enable)
             state.menu_enabled = false
             set_virt_mouse_area(0, 0, 0, 0, 'menu-controls')
         end
+        if notty_menu_ext and notty_menu_ext._skip_pill_section_enabled then
+            mp.disable_key_bindings('skip-pill')
+            notty_menu_ext._skip_pill_section_enabled = false
+            set_virt_mouse_area(0, 0, 0, 0, 'skip-pill')
+        end
         -- <<< CUSTOM Desuka >>>
     end
 end
@@ -8850,6 +8876,26 @@ local function render()
     end
     -- <<< CUSTOM Desuka >>>
 
+    -- Dedicated Skip Intro pill mouse section (works both when OSC is visible and hidden)
+    if notty_menu_ext and notty_menu_ext.skip_pill_box then
+        local skip_sup = state.idle or (notty_picker and notty_picker.is_open()) or state.track_menu ~= nil or state.adv_menu ~= nil
+        local sb = (not skip_sup) and notty_menu_ext.skip_pill_box(state.osc_visible) or nil
+        if sb then
+            set_virt_mouse_area(sb.x0, sb.y0, sb.x1, sb.y1, 'skip-pill')
+            if not notty_menu_ext._skip_pill_section_enabled then
+                mp.enable_key_bindings('skip-pill')
+                notty_menu_ext._skip_pill_section_enabled = true
+            end
+            if state.osc_visible and mouse_hit_coords(sb.x0, sb.y0, sb.x1, sb.y1) and user_opts.osc_keep_with_cursor then
+                mouse_over_osc = true
+            end
+        elseif notty_menu_ext._skip_pill_section_enabled then
+            mp.disable_key_bindings('skip-pill')
+            notty_menu_ext._skip_pill_section_enabled = false
+            set_virt_mouse_area(0, 0, 0, 0, 'skip-pill')
+        end
+    end
+
     -- >>> CUSTOM Desuka <<<
     -- Track dropdown open: clicks anywhere (even on bare video) must reach
     -- the script so outside clicks dismiss it; see fullscreen area below.
@@ -8909,6 +8955,16 @@ local function render()
     end
     if notty_picker and notty_picker.is_animating() then
         notty_picker.render(ass)
+    end
+    -- Interactive Skip Intro pill & Hold-Speed HUD (single-engine ModernX pass)
+    if notty_menu_ext then
+        if notty_menu_ext.render_skip_pill then
+            notty_menu_ext.render_skip_pill(ass, state.osc_visible,
+                (notty_picker and notty_picker.is_open()) or state.track_menu ~= nil or state.adv_menu ~= nil)
+        end
+        if notty_menu_ext.render_speed_hold_hud then
+            notty_menu_ext.render_speed_hold_hud(ass)
+        end
     end
     -- Toasts render above both OSC dropdowns and modal picker backdrop
     render_toast(ass)
@@ -9209,6 +9265,14 @@ function process_event(source, what)
     if state.track_menu and track_menu_handle_event(source, what) then
         request_tick()
         return
+    end
+    -- Interactive Skip Intro pill click handling (even when OSC is hidden).
+    if notty_menu_ext and notty_menu_ext.handle_skip_pill_event then
+        local spx, spy = get_virt_mouse_pos()
+        if notty_menu_ext.handle_skip_pill_event(source, what, spx, spy, state.osc_visible) then
+            request_tick()
+            return
+        end
     end
     -- <<< CUSTOM Desuka >>>
     local action = string.format('%s%s', source,
@@ -9705,6 +9769,15 @@ mp.set_key_bindings({
     { 'mbtn_right_dbl', 'ignore' },
 }, 'menu-controls', 'force')
 mp.enable_key_bindings('menu-controls')
+
+mp.set_key_bindings({
+    { 'mbtn_left', function(_) process_event('mbtn_left', 'up') end,
+        function(_) process_event('mbtn_left', 'down') end },
+    { 'mbtn_left_dbl', function(_)
+            process_event('mbtn_left', 'down')
+            process_event('mbtn_left', 'up')
+        end },
+}, 'skip-pill', 'force')
 -- <<< CUSTOM Desuka >>>
 
 function reset_timeout()
@@ -9733,6 +9806,11 @@ function visibility_mode(mode)
     mp.disable_key_bindings("menu-controls") -- >>> EDIT Desuka <<< -- menu button section
     state.menu_enabled = false -- >>> EDIT Desuka <<< -- keep transition guard in sync
     set_virt_mouse_area(0, 0, 0, 0, "menu-controls") -- >>> EDIT Desuka <<< -- no render() in never mode
+    if notty_menu_ext and notty_menu_ext._skip_pill_section_enabled then
+        mp.disable_key_bindings("skip-pill")
+        notty_menu_ext._skip_pill_section_enabled = false
+    end
+    set_virt_mouse_area(0, 0, 0, 0, "skip-pill")
     request_tick()
 end
 
@@ -9819,6 +9897,7 @@ end)
 set_virt_mouse_area(0, 0, 0, 0, 'input')
 set_virt_mouse_area(0, 0, 0, 0, 'window-controls')
 set_virt_mouse_area(0, 0, 0, 0, 'menu-controls') -- >>> EDIT Desuka <<<
+set_virt_mouse_area(0, 0, 0, 0, 'skip-pill')
 mp.set_property("title", "mpv")
 
 -- >>> CUSTOM Desuka <<<
@@ -9924,11 +10003,26 @@ mp.observe_property("playback-time", "number", function(name, val)
     state.previous_time = val
 end)
 
--- Live sync for Anime4K shader button active state & A-B loop seekbar highlights
+-- Live sync for Anime4K shader button active state, A-B loop & v2.1.0 HUD overlays
 mp.observe_property("user-data/qol/shader-mode", "native", function()
     request_init()
     request_tick()
 end)
 mp.observe_property("ab-loop-a", "native", function() request_tick() end)
 mp.observe_property("ab-loop-b", "native", function() request_tick() end)
+mp.observe_property("user-data/qol/skip-segments", "native", function() request_tick() end)
+mp.observe_property("user-data/qol/active-skip", "native", function() request_tick() end)
+mp.observe_property("user-data/qol/speed-hold", "native", function() request_tick() end)
+mp.observe_property("user-data/qol/autocrop-active", "native", function()
+    if state.adv_menu and notty_menu_ext then notty_menu_ext.refresh_adv_states(state.adv_menu) end
+    request_tick()
+end)
+mp.observe_property("user-data/qol/auto-shader", "native", function()
+    if state.adv_menu and notty_menu_ext then notty_menu_ext.refresh_adv_states(state.adv_menu) end
+    request_tick()
+end)
+mp.observe_property("user-data/qol/sleep-timer", "native", function()
+    if state.adv_menu and notty_menu_ext then notty_menu_ext.refresh_adv_states(state.adv_menu) end
+    request_tick()
+end)
 -- <<< CUSTOM Desuka >>>
