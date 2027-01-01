@@ -58,7 +58,7 @@ cd mpv-notty
   ```
   - `-u, --update` — safe update mode (updates managed scripts, modular ModernX UI `scripts/modernx/{main,menu_ext,picker}.lua`, `input.conf` & launcher, and removes legacy `scripts/modernx.lua`, while preserving your `mpv.conf`, `modernx.conf`, themes, watch history & preferences)
   - `--mode full|minimal` (`full` includes Anime4K v4 Fast shaders; `minimal` skips them)
-  - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality`)
+  - `--gpu laptop|dedicated` (`dedicated` enables `profile=high-quality` and 24fps `display-resample` interpolation)
   - `--theme platinum|amber|cyan|crimson`
   - `--no-launcher` — skip installing `~/.local/bin/mpv-notty` and `.desktop` entry
 
@@ -136,7 +136,7 @@ Pre-tuned for Intel Iris Xe / UHD and AMD Radeon integrated graphics:
 - `[4K-Safe]` auto-profile automatically disables Anime4K & debanding on 1440p/4K videos so fans stay quiet and frame drops stay at `0`.
 
 ### Dedicated GPU (GTX / RTX / RX)
-Select **Option 2** during install (or pass `--gpu dedicated` / `-GpuProfile Dedicated`), or uncomment `profile=high-quality` near the top of `mpv.conf`.
+Select **Option 2** during install (or pass `--gpu dedicated` / `-GpuProfile Dedicated`) to enable `profile=high-quality` plus 24fps `video-sync=display-resample` / `interpolation=yes` (`tscale=oversample`).
 
 ### True HDR / OLED Monitors
 If HDR is enabled on your Windows display or Wayland compositor, uncomment this line in `mpv.conf`:

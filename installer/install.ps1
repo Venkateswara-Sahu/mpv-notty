@@ -185,6 +185,8 @@ try {
         $mpvConfPath = Join-Path $ConfigDir "mpv.conf"
         $c = Get-Content $mpvConfPath -Raw
         $c = $c -replace "vo=gpu-next", "vo=gpu-next`nprofile=high-quality"
+        $c = $c -replace "(?m)^video-sync=audio\r?$", "video-sync=display-resample"
+        $c = $c -replace "(?m)^interpolation=no\r?$", "interpolation=yes`ntscale=oversample"
         [System.IO.File]::WriteAllText($mpvConfPath, $c, $utf8NoBom)
     }
 

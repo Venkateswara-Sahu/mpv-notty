@@ -658,6 +658,7 @@ local CODEC_LABELS = {
     alac = "ALAC", mlp = "MLP", wmav2 = "WMA",
     subrip = "SRT", srt = "SRT", ass = "ASS", ssa = "SSA",
     webvtt = "VTT", vtt = "VTT", mov_text = "TX3G",
+    microdvd = "SUB", mpl2 = "SUB", sami = "SMI",
     hdmv_pgs_subtitle = "PGS", dvd_subtitle = "VOB", dvb_subtitle = "DVB",
     hevc = "HEVC", h265 = "HEVC", h264 = "H264", avc = "H264",
     av1 = "AV1", vp9 = "VP9", mpeg2video = "MPEG2",

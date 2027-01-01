@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.1.3"
+local NOTTY_VERSION = "2.1.4"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -3764,6 +3764,43 @@ do
         return lines
     end
 
+    local function parse_microdvd(raw)
+        local lines = {}
+        local text = (raw or ""):gsub("^\239\187\191", ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+        local fps = mp.get_property_number("container-fps")
+            or mp.get_property_number("estimated-vf-fps")
+            or 23.976
+        if not fps or fps <= 0 then fps = 23.976 end
+        local checked_header = false
+        local last_txt, last_t = nil, -99
+        for line in text:gmatch("[^\n]+") do
+            local f1s, f2s, payload = line:match("^%s*{(%d+)}{(%d+)}(.*)$")
+            if f1s and f2s then
+                local f1, f2 = tonumber(f1s), tonumber(f2s)
+                if not checked_header then
+                    checked_header = true
+                    local hdr_fps = tonumber((payload or ""):match("^%s*(%d+%.?%d*)%s*$"))
+                    if f1 and f2 and f1 == f2 and f1 <= 1 and hdr_fps and hdr_fps >= 10 and hdr_fps <= 120 then
+                        fps = hdr_fps
+                        payload = nil
+                    end
+                end
+                if payload and f1 then
+                    local start_t = f1 / fps
+                    -- MicroDVD uses '|' for line breaks and leading '/' for italic lines
+                    local body = payload:gsub("|", " "):gsub("%f[%S]/", "")
+                    local cleaned = clean_sub_text(body)
+                    if cleaned ~= "" and not (cleaned == last_txt and math.abs(start_t - last_t) < 0.25) then
+                        lines[#lines + 1] = { t = start_t, text = cleaned }
+                        last_txt, last_t = cleaned, start_t
+                        if #lines >= MAX_CUES then break end
+                    end
+                end
+            end
+        end
+        return lines
+    end
+
     local function parse_subtitle_file(path)
         local info = utils.file_info(path)
         if not info or info.is_dir then return nil end
@@ -3778,6 +3815,10 @@ do
         local ext = (path:match("%.([^%.]+)$") or ""):lower()
         if ext == "ass" or ext == "ssa" or raw:find("\nDialogue:", 1, true) then
             return parse_ass(raw)
+        end
+        local head = raw:gsub("^\239\187\191", "")
+        if head:find("^%s*{%d+}{%d+}") or head:find("\n{%d+}{%d+}") then
+            return parse_microdvd(raw)
         end
         return parse_srt_vtt(raw)
     end

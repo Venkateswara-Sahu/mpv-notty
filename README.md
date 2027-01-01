@@ -10,7 +10,7 @@ A lightweight, ready-to-use **mpv** config for **Windows 10/11 & Linux (Wayland 
 
 [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Repo Layout](#repo-layout) · [Full Setup Guide](docs/SETUP.md)
 
-> **v2.1.3:** Clickable Skip Intro / Credits button with OP/ED seekbar markers, `Ctrl+F` subtitle dialogue search, smart subtitle auto-selection, hold `Space` for `2.0×` speed, `Alt+C` black-bar autocrop, 5 audio presets, lossless `<1s` clip export, `.zip` subtitle loading, sleep timer, and auto-detect anime shaders — built on v2.0.0's modular ModernX UI, `Ctrl+K` Command Palette, and stay-open menus.
+> **v2.1.4:** Clickable Skip Intro / Credits button with OP/ED seekbar markers, `Ctrl+F` subtitle dialogue search, smart subtitle auto-selection, hold `Space` for `2.0×` speed, `Alt+C` black-bar autocrop, 5 audio presets, lossless `<1s` clip export, `.zip` subtitle loading, sleep timer, and auto-detect anime shaders — built on v2.0.0's modular ModernX UI, `Ctrl+K` Command Palette, and stay-open menus.
 
 <p align="center">
   <img src="assets/player.png" alt="mpv-notty playback UI" width="880" />
@@ -44,7 +44,7 @@ A lightweight, ready-to-use **mpv** config for **Windows 10/11 & Linux (Wayland 
 - **Sync & Memory:** Remembers loaded subtitles and sync offsets per video (`z`/`x` ±0.1s, `Alt+z`/`Alt+x` ±1.0s, `Shift+Z` reset), with optional one-click audio alignment via `ffsubsync` or `alass`.
 
 ### Playback, YouTube & Tools
-- **Laptop & Desktop Tuning:** `vo=gpu-next` + `hwdec=auto-safe`, smooth 24fps playback, HDR→SDR tone-mapping, automatic `[4K-Safe]` profile that disables heavy shaders on 1440p/4K video, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`, or **Auto-Detect Anime** in the shader menu).
+- **Laptop & Desktop Tuning:** `vo=gpu-next` + `hwdec=auto-safe`, iGPU-friendly frame pacing (with 24fps interpolation on dedicated GPU installs), HDR→SDR tone-mapping, automatic `[4K-Safe]` profile that disables heavy shaders on 1440p/4K video, and optional **Anime4K v4 Fast** (`Ctrl+1` / `Ctrl+2` / `Ctrl+0`, or **Auto-Detect Anime** in the shader menu).
 - **Ad-Free YouTube (`Ctrl+V` & `Alt+Q`):** SponsorBlock seekbar highlights and auto-skip, plus in-player stream quality switching (`Alt+Q` or click the Video icon).
 - **Playback Controls & Navigation:** Hold `Space` for `2.0×` speed, `Alt+C` black-bar autocrop, smart intro/credits skip (`k`), 5 audio presets (`n`: Default, 5.1→2.0 Downmix, Headphone, Night, Dialogue), Sleep Timer with 5-second volume fade-out (`Playback → Sleep Timer...`), undo/redo seek (`Ctrl+Z`/`Ctrl+Y`), and auto-pause on minimize.
 - **Resume, History & Bookmarks:** Saves playback position on quit, plus **Recently Watched (`h`)** with progress bars, **Scene Bookmarks (`b` / `Shift+B`)** with inline delete, and **Folder Browser (`Shift+P`)**.

@@ -430,6 +430,8 @@ mc = re.sub(r'^osd-font=.*$', f'osd-font="{ui_font}"', mc, flags=re.MULTILINE)
 mc = re.sub(r'^sub-font=.*$', f'sub-font="{sub_font}"', mc, flags=re.MULTILINE)
 if gpu == "dedicated":
     mc = mc.replace("vo=gpu-next\n", "vo=gpu-next\nprofile=high-quality\n", 1)
+    mc = re.sub(r'^video-sync=audio$', 'video-sync=display-resample', mc, count=1, flags=re.MULTILINE)
+    mc = re.sub(r'^interpolation=no$', 'interpolation=yes\ntscale=oversample', mc, count=1, flags=re.MULTILINE)
 
 with open(mpv_conf, "w", encoding="utf-8", newline="\n") as f:
     f.write(mc)
