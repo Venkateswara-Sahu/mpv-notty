@@ -25,7 +25,7 @@ local utils = require("mp.utils")
 local mp_input = require("mp.input")
 
 local NOTTY_REPO = "Venkateswara-Sahu/mpv-notty"
-local NOTTY_VERSION = "2.1.4"
+local NOTTY_VERSION = "2.1.5"
 do
     local vf = io.open(mp.command_native({ "expand-path", "~~/VERSION" }), "rb")
     if vf then
@@ -268,6 +268,29 @@ local function normalize_path(p)
     return is_windows and abs:gsub("/", "\\") or abs:gsub("/+", "/")
 end
 
+local qol_clear_dialogue_cache = nil
+
+local function add_external_sub_clean(sub_path, reset_delay)
+    if not sub_path or sub_path == "" then return end
+    local norm_target = normalize_path(sub_path) or sub_path
+    local target_key = path_key(norm_target)
+    local tracks = mp.get_property_native("track-list") or {}
+    for _, t in ipairs(tracks) do
+        if t.type == "sub" and t.external and t["external-filename"] then
+            local ep = normalize_path(t["external-filename"]) or t["external-filename"]
+            if path_key(ep) == target_key then
+                pcall(mp.commandv, "sub-remove", t.id)
+            end
+        end
+    end
+    mp.commandv("sub-add", sub_path, "select")
+    if reset_delay then
+        mp.set_property_number("sub-delay", 0)
+    end
+    mp.set_property_bool("sub-visibility", true)
+    if qol_clear_dialogue_cache then qol_clear_dialogue_cache() end
+end
+
 local generic_folders = {
     downloads = true, videos = true, desktop = true, documents = true,
     movies = true, anime = true, shows = true, tv = true,
@@ -468,8 +491,7 @@ if not is_windows then
             { "kdialog", "--title", "Load Subtitle File", "--getopenfilename", start_dir, SUB_KDIALOG },
             { "zenity", "--file-selection", "--title=Load Subtitle File", zenity_start_arg(start_dir), "--file-filter=" .. SUB_ZENITY, "--file-filter=All Files | *" },
         }, function(path)
-            mp.commandv("sub-add", path, "select")
-            mp.set_property_bool("sub-visibility", true)
+            add_external_sub_clean(path, true)
             local _, fname = utils.split_path(path)
             toast("success", "qol-sub", "Loaded subtitle: " .. short_filename(fname or path, 44), 2.6)
         end)
@@ -2322,8 +2344,7 @@ do
                 toast("error", "qol-subdl", dl_err or "Download failed", 3.5, true)
                 return
             end
-            mp.commandv("sub-add", dl.path, "select")
-            mp.set_property_bool("sub-visibility", true)
+            add_external_sub_clean(dl.path, true)
             toast("success", "qol-subdl", "Subtitle loaded: " .. short_filename(dl.name or "saved", 44), 3.2, true)
         end)
     end
@@ -2763,8 +2784,7 @@ do
                 end
                 return
             end
-            mp.commandv("sub-add", dl.path, "select")
-            mp.set_property_bool("sub-visibility", true)
+            add_external_sub_clean(dl.path, true)
             local tag = dl.hash_match and " (Exact Sync)" or ""
             toast("success", "qol-subdl", "Auto-loaded subtitle" .. tag .. ": " .. short_filename(dl.name or "saved", 38), 3.5)
         end, true)
@@ -2914,9 +2934,7 @@ do
 
         local function on_synced(ok, res, tool_name)
             if ok and res and res.status == 0 and utils.file_info(out_sub) then
-                mp.commandv("sub-add", out_sub, "select")
-                mp.set_property_number("sub-delay", 0)
-                mp.set_property_bool("sub-visibility", true)
+                add_external_sub_clean(out_sub, true)
                 local _, fname = utils.split_path(out_sub)
                 toast("success", "qol-subdl", "Synced via " .. tool_name .. ": " .. short_filename(fname or out_sub, 36), 3.6)
                 return true
@@ -3686,6 +3704,11 @@ do
         dialogue_cache_order = {}
     end
 
+    qol_clear_dialogue_cache = function()
+        dialogue_cache = {}
+        dialogue_cache_order = {}
+    end
+
     mp.register_event("end-file", cleanup_dialogue_state)
     mp.register_event("shutdown", cleanup_dialogue_state)
 
@@ -3771,29 +3794,48 @@ do
             or mp.get_property_number("estimated-vf-fps")
             or 23.976
         if not fps or fps <= 0 then fps = 23.976 end
-        local checked_header = false
-        local last_txt, last_t = nil, -99
+
+        -- Pre-scan first 5 non-empty lines for a MicroDVD FPS header ({0|1}{0|1}<fps>),
+        -- which can sit on line 2+ after a translator/release credit line.
+        local header_idx = nil
+        local seen_nonempty = 0
+        local scan_idx = 0
         for line in text:gmatch("[^\n]+") do
-            local f1s, f2s, payload = line:match("^%s*{(%d+)}{(%d+)}(.*)$")
-            if f1s and f2s then
-                local f1, f2 = tonumber(f1s), tonumber(f2s)
-                if not checked_header then
-                    checked_header = true
+            scan_idx = scan_idx + 1
+            if line:match("%S") then
+                seen_nonempty = seen_nonempty + 1
+                local f1s, f2s, payload = line:match("^%s*{(%d+)}{(%d+)}(.*)$")
+                if f1s and f2s then
+                    local f1, f2 = tonumber(f1s), tonumber(f2s)
                     local hdr_fps = tonumber((payload or ""):match("^%s*(%d+%.?%d*)%s*$"))
                     if f1 and f2 and f1 == f2 and f1 <= 1 and hdr_fps and hdr_fps >= 10 and hdr_fps <= 120 then
                         fps = hdr_fps
-                        payload = nil
+                        header_idx = scan_idx
+                        break
                     end
                 end
-                if payload and f1 then
-                    local start_t = f1 / fps
-                    -- MicroDVD uses '|' for line breaks and leading '/' for italic lines
-                    local body = payload:gsub("|", " "):gsub("%f[%S]/", "")
-                    local cleaned = clean_sub_text(body)
-                    if cleaned ~= "" and not (cleaned == last_txt and math.abs(start_t - last_t) < 0.25) then
-                        lines[#lines + 1] = { t = start_t, text = cleaned }
-                        last_txt, last_t = cleaned, start_t
-                        if #lines >= MAX_CUES then break end
+                if seen_nonempty >= 5 then break end
+            end
+        end
+
+        local last_txt, last_t = nil, -99
+        local cur_idx = 0
+        for line in text:gmatch("[^\n]+") do
+            cur_idx = cur_idx + 1
+            if cur_idx ~= header_idx then
+                local f1s, f2s, payload = line:match("^%s*{(%d+)}{(%d+)}(.*)$")
+                if f1s and f2s then
+                    local f1 = tonumber(f1s)
+                    if payload and f1 then
+                        local start_t = f1 / fps
+                        -- MicroDVD uses '|' for line breaks and leading '/' for italic lines
+                        local body = payload:gsub("|", " "):gsub("%f[%S]/", "")
+                        local cleaned = clean_sub_text(body)
+                        if cleaned ~= "" and not (cleaned == last_txt and math.abs(start_t - last_t) < 0.25) then
+                            lines[#lines + 1] = { t = start_t, text = cleaned }
+                            last_txt, last_t = cleaned, start_t
+                            if #lines >= MAX_CUES then break end
+                        end
                     end
                 end
             end
